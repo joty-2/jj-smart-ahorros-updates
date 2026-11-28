@@ -60,6 +60,12 @@ jobs:
         shell: bash
         run: |
           test "$(uname -m)" = "$ARQUITECTURA"
+          if [ "$ARQUITECTURA" = x86_64 ]; then
+            openssl_dir="$(brew --prefix openssl@3)"
+            test -f "$openssl_dir/lib/libssl.a"
+            test -f "$openssl_dir/lib/libcrypto.a"
+            env OPENSSL_STATIC=1 OPENSSL_DIR="$openssl_dir" python -m pip install --no-binary=cryptography --no-cache-dir 'cryptography==50.0.2'
+          fi
           python -m pip install 'PySide6==6.12.0' 'PyInstaller==6.22.3' 'vosk>=0.3.44,<0.4' 'sounddevice==0.5.6' 'numpy==2.5.5' 'cryptography==50.0.2' certifi
           python -m PyInstaller --noconfirm --windowed --name 'JJ SMART AHORROS' --icon assets/logo.icns --add-data 'assets:assets' --collect-all vosk --hidden-import PySide6.QtPrintSupport main.py
           "dist/JJ SMART AHORROS.app/Contents/MacOS/JJ SMART AHORROS" --version-actualizador "$PWD/version_mac.txt"
