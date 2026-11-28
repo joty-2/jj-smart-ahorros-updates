@@ -1,5 +1,5 @@
-import time
-import base64, hashlib, json, os, platform, shutil, sqlite3, subprocess, sys, time, zipfile
+import base64, hashlib, json, os, platform, shutil, sqlite3, subprocess, sys, tempfile, time, zipfile
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -67,6 +67,106 @@ def registrar_historial(datos_dir: Path, entrada: dict):
         items = []
     items.insert(0, entrada)
     hp.write_text(json.dumps(items[:50], indent=2, ensure_ascii=False), encoding='utf-8')
+
+def entorno_relanzamiento():
+    env = os.environ.copy()
+    env.pop('_MEIPASS2', None)
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    return env
+
+
+def esperar_cierre_windows(pid: int):
+    import _winapi
+
+    try:
+        proceso = _winapi.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    except OSError as err:
+        if err.winerror == 87:  # El proceso ya terminó.
+            return
+        raise
+    try:
+        if _winapi.WaitForSingleObject(proceso, 30000) != 0:
+            raise TimeoutError('JJ SMART AHORROS no terminó de cerrar.')
+    finally:
+        _winapi.CloseHandle(proceso)
+
+
+def instalar_ejecutable_windows(exe_actual: Path, zip_path: Path, version: str, version_archivo: Path):
+    with tempfile.TemporaryDirectory(
+        prefix='.ahorros_update_', dir=exe_actual.parent, ignore_cleanup_errors=True
+    ) as carpeta:
+        candidato = Path(carpeta) / 'JJ_SMART_AHORROS.exe'
+        with zipfile.ZipFile(zip_path) as archivo:
+            with archivo.open(candidato.name) as origen, candidato.open('wb') as destino:
+                shutil.copyfileobj(origen, destino)
+
+        version_archivo.unlink(missing_ok=True)
+        subprocess.run(
+            [str(candidato), '--version-actualizador', str(version_archivo)],
+            env=entorno_relanzamiento(), check=True, timeout=90,
+        )
+        if not version_archivo.is_file() or version_archivo.read_text(encoding='utf-8').strip() != version:
+            raise ValueError(f'El ejecutable descargado no informa la versión v{version}.')
+
+        # El proceso padre de PyInstaller puede conservar el archivo abierto unos instantes.
+        limite = time.monotonic() + 15
+        while True:
+            try:
+                os.replace(candidato, exe_actual)
+                break
+            except PermissionError:
+                if time.monotonic() >= limite:
+                    raise
+                time.sleep(0.25)
+
+
+def ejecutar_actualizacion_windows(pid: int, exe_actual: Path, datos_dir: Path, zip_path: Path,
+                                    manifest_path: Path, pub_path: Path, version_solicitada: str):
+    upd_dir = datos_dir / 'Actualizaciones'
+    log_path = upd_dir / 'ultimo_update.log'
+    pendiente = upd_dir / 'pendiente_confirmacion.json'
+    version_archivo = upd_dir / 'version_ejecutable_candidato.txt'
+    fecha = datetime.now()
+    version = version_solicitada
+    relanzar = [str(exe_actual)]
+    try:
+        esperar_cierre_windows(pid)
+        pendiente.unlink(missing_ok=True)
+        m = verificar_paquete_firmado(zip_path, manifest_path, pub_path)
+        version = str(m['version'])
+        if version != version_solicitada:
+            raise ValueError('Cambió la versión solicitada durante la descarga.')
+        respaldo = datos_dir / 'Respaldos_Rollback' / fecha.strftime('rollback_%Y%m%d_%H%M%S_%f')
+        respaldo.mkdir(parents=True)
+        shutil.copy2(exe_actual, respaldo / exe_actual.name)
+        base = datos_dir / 'ahorros.db'
+        if base.is_file():
+            copia = respaldo / 'ahorros.db.bak'
+            with closing(sqlite3.connect(base.as_uri() + '?mode=ro', uri=True)) as origen:
+                with closing(sqlite3.connect(copia)) as destino:
+                    origen.backup(destino)
+            if not verificar_integridad_db(copia):
+                raise RuntimeError('El respaldo de ahorros.db no pasó la verificación de integridad.')
+
+        resultado = json.dumps({
+            'version': version, 'notes': m.get('notes', ''), 'fecha': fecha.isoformat()
+        }, ensure_ascii=False, indent=2)
+        pendiente.write_text(resultado, encoding='utf-8')
+        instalar_ejecutable_windows(exe_actual, zip_path, version, version_archivo)
+    except Exception as err:
+        pendiente.unlink(missing_ok=True)
+        registrar_historial(datos_dir, {
+            'version': version, 'fecha': fecha.strftime('%Y-%m-%d %H:%M:%S'),
+            'estado': 'Instalación fallida', 'notas': str(err),
+        })
+        log_path.write_text(f'[{fecha.isoformat()}] ERROR v{version}: {err}\n', encoding='utf-8')
+        relanzar.append('--actualizacion-windows-fallida')
+    else:
+        log_path.write_text(f'[{fecha.isoformat()}] Instalado v{version}\n', encoding='utf-8')
+    finally:
+        version_archivo.unlink(missing_ok=True)
+        subprocess.Popen(relanzar, env=entorno_relanzamiento(), close_fds=True)
+
 
 def ejecutar_actualizacion(destino_app: Path, datos_dir: Path, zip_path: Path, manifest_path: Path, pub_path: Path, cmd_relanzar: list):
     upd_dir = datos_dir / 'Actualizaciones'

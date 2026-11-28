@@ -1,4 +1,4 @@
-name: Compilar Multiplataforma (Windows + macOS)
+name: Compilar JJ SMART AHORROS
 
 on:
   push:
@@ -6,49 +6,70 @@ on:
       - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Instalar dependencias Windows
+          python-version: '3.13'
+          architecture: x64
+      - name: Compilar y comprobar Windows
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip
-          pip install pyinstaller PySide6 cryptography requests certifi numpy pillow
-      - name: Generar icono ICO
-        run: |
-          python -c "from PIL import Image; img=Image.open('assets/logo_ahorros.png'); img.save('assets/logo.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(32,32)])"
-      - name: Compilar Windows EXE
-        shell: powershell
-        run: |
-          python -m PyInstaller --noconfirm --onefile --windowed --name "JJ_SMART_AHORROS" --icon="assets/logo.ico" --add-data "assets;assets" --hidden-import=impresion_ahorros --hidden-import=registro_continuo_ahorros --hidden-import=updater_independiente --hidden-import=actualizaciones_ahorros --hidden-import=panel_propietario --hidden-import=panel_referencia --hidden-import=prestamos_flexibles --hidden-import=prestamos_interfaz --hidden-import=recuperacion_ahorros --hidden-import=socios_voz --hidden-import=PySide6.QtPrintSupport main.py
-          Compress-Archive -Path "dist/JJ_SMART_AHORROS.exe" -DestinationPath "dist/JJ_SMART_AHORROS_win.zip" -Force
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install 'PySide6==6.12.0' 'PyInstaller==6.22.3' 'vosk>=0.3.44,<0.4' 'sounddevice==0.5.6' 'numpy==2.5.5' 'cryptography==50.0.2' certifi pillow
+          python -c "from PIL import Image; Image.open('assets/logo_ahorros.png').save('assets/logo.ico', sizes=[(256,256),(128,128),(64,64),(32,32)])"
+          python -m PyInstaller --noconfirm --onefile --windowed --name JJ_SMART_AHORROS --icon assets/logo.ico --add-data 'assets;assets' --collect-all vosk --hidden-import PySide6.QtPrintSupport main.py
+          $exe = (Resolve-Path 'dist/JJ_SMART_AHORROS.exe').Path
+          $salida = Join-Path $PWD 'version_windows.txt'
+          $proceso = Start-Process $exe -ArgumentList "--version-actualizador `"$salida`"" -Wait -PassThru
+          if ($proceso.ExitCode -ne 0) { throw "El ejecutable terminó con código $($proceso.ExitCode)" }
+          $version = (Get-Content -Raw $salida).Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$version" -ne $env:GITHUB_REF_NAME) { throw "Versión del ejecutable: $version" }
+          Compress-Archive -Path $exe -DestinationPath 'dist/JJ_SMART_AHORROS_win.zip'
       - uses: actions/upload-artifact@v4
         with:
           name: paquete-windows
-          path: |
-            dist/JJ_SMART_AHORROS_win.zip
-            dist/JJ_SMART_AHORROS.exe
+          path: dist/JJ_SMART_AHORROS_win.zip
+          if-no-files-found: error
+          retention-days: 3
 
   build-macos:
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARQUITECTURA: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Instalar dependencias macOS
+          python-version: '3.13'
+      - name: Compilar y comprobar macOS
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          pip install pyinstaller PySide6 cryptography requests certifi numpy pillow
-      - name: Compilar macOS APP
-        run: |
-          python -m PyInstaller --noconfirm --windowed --name "JJ SMART AHORROS" --add-data "assets:assets" --hidden-import=impresion_ahorros --hidden-import=registro_continuo_ahorros --hidden-import=updater_independiente --hidden-import=actualizaciones_ahorros --hidden-import=panel_propietario --hidden-import=panel_referencia --hidden-import=prestamos_flexibles --hidden-import=prestamos_interfaz --hidden-import=recuperacion_ahorros --hidden-import=socios_voz --hidden-import=PySide6.QtPrintSupport main.py
-          cd dist && ditto -c -k --sequesterRsrc --keepParent "JJ SMART AHORROS.app" "JJ_SMART_AHORROS_mac.zip"
+          test "$(uname -m)" = "$ARQUITECTURA"
+          python -m pip install 'PySide6==6.12.0' 'PyInstaller==6.22.3' 'vosk>=0.3.44,<0.4' 'sounddevice==0.5.6' 'numpy==2.5.5' 'cryptography==50.0.2' certifi
+          python -m PyInstaller --noconfirm --windowed --name 'JJ SMART AHORROS' --icon assets/logo.icns --add-data 'assets:assets' --collect-all vosk --hidden-import PySide6.QtPrintSupport main.py
+          "dist/JJ SMART AHORROS.app/Contents/MacOS/JJ SMART AHORROS" --version-actualizador "$PWD/version_mac.txt"
+          version="$(cat version_mac.txt)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "v$version" = "$GITHUB_REF_NAME"; fi
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent 'JJ SMART AHORROS.app' "JJ_SMART_AHORROS_mac_${ARQUITECTURA}.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: paquete-macos
-          path: dist/JJ_SMART_AHORROS_mac.zip
+          name: paquete-macos-${{ matrix.arch }}
+          path: dist/JJ_SMART_AHORROS_mac_${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 3

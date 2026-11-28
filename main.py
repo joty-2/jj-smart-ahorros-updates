@@ -1,6 +1,22 @@
+import sys
+from pathlib import Path
+
+if __name__ == '__main__' and len(sys.argv) > 1:
+    if sys.argv[1] == '--version-actualizador':
+        from actualizaciones_ahorros import VERSION
+
+        Path(sys.argv[2]).write_text(VERSION, encoding='utf-8')
+        sys.exit(0)
+    if sys.platform == 'win32' and sys.argv[1] == '--aplicar-actualizacion-windows':
+        from updater_independiente import ejecutar_actualizacion_windows
+
+        _, _, pid, ejecutable, datos, paquete, manifiesto, public_key, version = sys.argv
+        ejecutar_actualizacion_windows(int(pid), Path(ejecutable), Path(datos),
+                                        Path(paquete), Path(manifiesto), Path(public_key), version)
+        sys.exit(0)
+
 import cuadre_diario
 import reparto_anual
-import sys
 if getattr(sys, 'frozen', False):
     try:
         _old = Path(sys.executable).with_name(Path(sys.executable).name + '.old')
@@ -20,7 +36,6 @@ import impresion_ahorros
 import csv
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 import sys
 from uuid import uuid4
 from PySide6.QtGui import QPixmap,QIcon
