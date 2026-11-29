@@ -70,10 +70,10 @@ def registrar_pago(w,Formulario):
         saldo=w.datos.saldo_pago(loan.currentData(),fecha.date().toString('yyyy-MM-dd'));amount=centavos(total.text() or '0')
         dest=tipo_pago.currentData()
         if dest=='interes':
-            if amount>saldo['interes']:raise ValueError('Supera el interés pendiente.')
+            if amount>saldo['interes']:raise ValueError(f"El interés pendiente en esta fecha es {dinero(saldo['interes'])}. Indica un abono hasta ese importe.")
             interest,cap=amount,0
         else:
-            if amount>saldo['capital']:raise ValueError('Supera el capital pendiente.')
+            if amount>saldo['capital']:raise ValueError(f"El capital pendiente es {dinero(saldo['capital'])}. Indica un abono hasta ese importe.")
             interest,cap=0,amount
         return saldo,amount,interest,cap
     def show():
@@ -87,13 +87,26 @@ def registrar_pago(w,Formulario):
         try:
             saldo,amount,interest,cap=distribution()
             if amount<=0:raise ValueError('Introduce el monto recibido.')
-            mensaje=f"Pago recibido: {dinero(amount)}\nPrimero a interés: {dinero(interest)}\nLuego a capital: {dinero(cap)}\nCapital restante: {dinero(saldo['capital']-cap)}\n\n¿Guardar este pago?"
+            mensaje = (
+                f"Pago recibido: {dinero(amount)}\n\n"
+                f"Interés vencido antes del pago: {dinero(saldo['interes'])}\n"
+                f"Abono a interés: {dinero(interest)}\n"
+                f"Interés que queda pendiente: {dinero(saldo['interes']-interest)}\n\n"
+                f"Capital antes del pago: {dinero(saldo['capital'])}\n"
+                f"Abono a capital: {dinero(cap)}\n"
+                f"Capital que queda pendiente: {dinero(saldo['capital']-cap)}\n\n"
+                "¿Guardar este pago?"
+            )
             if QMessageBox.question(d,'Confirmar pago',mensaje,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
             pid,fec_iso,nt_txt,dest_sel=loan.currentData(),fecha.date().toString('yyyy-MM-dd'),nota.text(),tipo_pago.currentData()
             d.registrar(lambda:w.datos.pagar(key,pid,fec_iso,amount,nt_txt,dest_sel),'Pago guardado: '+dinero(interest)+' a interés y '+dinero(cap)+' a capital.',w)
             if d.result()==QDialog.Accepted:
                 from impresion_ahorros import imprimir_recibo_prestamo
-                imprimir_recibo_prestamo(w,w.datos,pid,fec_iso,interest,cap,saldo['capital']-cap,saldo['interes']-interest,nt_txt,key)
+                pendiente = w.datos.saldo_pago(pid, fec_iso)
+                imprimir_recibo_prestamo(
+                    w, w.datos, pid, fec_iso, interest, cap,
+                    pendiente['capital'], pendiente['interes'], nt_txt, key,
+                )
         except Exception as e:QMessageBox.warning(d,'No se registró',str(e))
     d.buttons.accepted.connect(save);d.exec()
 
