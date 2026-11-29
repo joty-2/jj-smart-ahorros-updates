@@ -1,10 +1,12 @@
 """Panel visual; conserva servicios y formularios existentes."""
 from datetime import date
+import sys
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QComboBox,QTableWidget,QHeaderView,QAbstractItemView,QDialog,QLineEdit)
 from ahorros_datos import dinero,ACCION
+from publicar_app_mac import puede_publicar_desde_mac
 
 def aplicar(Ventana,logo):
     anterior=Ventana.__init__; refrescar_anterior=Ventana.refrescar
@@ -37,7 +39,11 @@ def aplicar(Ventana,logo):
         self.nav_buttons=[]
         for i,text in enumerate(('⌂  Inicio','♟  Socios','▣  Ahorros','＄  Préstamos','▥  Balance')):
             b=QPushButton(text);b.setObjectName('nav');b.setMinimumHeight(52);b.setCheckable(True);b.clicked.connect(lambda checked=False,index=i:self.tabs.setCurrentIndex(index));nav.addWidget(b);self.nav_buttons.append(b)
-        for text,fn in [('▣  Cierre Anual',self.anual),('⚙  Configuración',lambda:configuracion(self)),('⏻  Salir',self.close)]:
+        acciones = [('▣  Cierre Anual', self.anual), ('⚙  Configuración', lambda: configuracion(self))]
+        if puede_publicar_desde_mac():
+            acciones.append(('Publicar mejora', self.publicar_mejora_mac))
+        acciones.append(('⏻  Salir', self.close))
+        for text,fn in acciones:
             b=QPushButton(text);b.setObjectName('nav');b.setMinimumHeight(49);b.clicked.connect(fn);nav.addWidget(b)
         nav.addStretch();word=QLabel('<b><i>JJ SMART</i></b><br>SOFTWARE');word.setAlignment(Qt.AlignCenter);word.setStyleSheet('border:none;background:transparent;font-size:23px;color:white;padding:15px;');nav.addWidget(word)
         navscroll=QScrollArea();navscroll.setFrameShape(QFrame.NoFrame);navscroll.setStyleSheet('QScrollArea{border:none;background:#00203b;}');navscroll.setWidgetResizable(True);navscroll.setFixedWidth(207);navscroll.setWidget(side);body.addWidget(navscroll)
@@ -132,7 +138,7 @@ def configuracion(w):
         ('🔐 Seguridad y recuperación de acceso',lambda:seguridad(w.datos,d)),
         ('💾 Crear respaldo de base de datos',w.respaldo),
     ]
-    if es_entorno_desarrollador():
+    if sys.platform != 'darwin' and es_entorno_desarrollador():
         opciones.append(('🚀 Publicar actualización (Desarrollador)',lambda:w.abrir_control_propietario()))
     opciones.append(('Cerrar',d.accept))
     for text,fn in opciones:
