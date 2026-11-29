@@ -1,4 +1,4 @@
-import base64, hashlib, json, os, platform, shutil, ssl, subprocess, sys
+import base64, hashlib, json, os, platform, shutil, ssl, subprocess, sys, tempfile
 from datetime import datetime
 from pathlib import Path
 from urllib.request import Request, build_opener, HTTPSHandler
@@ -13,7 +13,7 @@ from ahorros_datos import ruta_datos
 from updater_independiente import canon, clave_plataforma, entorno_relanzamiento, seleccionar_paquete
 
 APP = 'JJ_SMART_AHORROS'
-VERSION = '1.2.14'
+VERSION = '1.2.15'
 URL_GITHUB_DEFAULT = 'https://github.com/joty-2/jj-smart-ahorros-updates/releases/latest/download/'
 CANALES_ORDEN = {'interno': 0, 'piloto': 1, 'produccion': 2}
 
@@ -90,16 +90,33 @@ def lanzar_updater_externo(zip_path: Path, manifest_path: Path, version_nueva: s
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
         return
+    if getattr(sys, 'frozen', False) and sys.platform == 'darwin':
+        exe_actual = Path(sys.executable).resolve()
+        destino = next(p for p in exe_actual.parents if p.suffix == '.app')
+        carpeta_auxiliar = Path(tempfile.mkdtemp(prefix='asistente_macos_', dir=upd_dir))
+        asistente = carpeta_auxiliar / destino.name
+        try:
+            subprocess.run(['/usr/bin/ditto', str(destino), str(asistente)], check=True)
+            exe_auxiliar = asistente / exe_actual.relative_to(destino)
+            subprocess.Popen(
+                [str(exe_auxiliar), '--aplicar-actualizacion-macos', str(os.getpid()),
+                 str(destino), str(datos_dir), str(zip_path), str(manifest_path), str(pub_copia),
+                 version_nueva, str(carpeta_auxiliar)],
+                env=entorno_relanzamiento(), close_fds=True, start_new_session=True,
+            )
+        except Exception:
+            shutil.rmtree(carpeta_auxiliar, ignore_errors=True)
+            raise
+        return
+
     upd_copia = upd_dir / 'updater_independiente.py'
     shutil.copy2(Path(__file__).resolve().parent / 'updater_independiente.py', upd_copia)
-    if getattr(sys, 'frozen', False) and sys.platform == 'darwin':
-        exe_p = Path(sys.executable).resolve()
-        destino = next((p for p in exe_p.parents if str(p).endswith('.app')), exe_p.parent)
-        cmd_relanzar = ['open', '-n', str(destino)]
-    else:
-        destino = Path(__file__).resolve().parent; cmd_relanzar = [sys.executable, str(destino / 'main.py')]
-    env = os.environ.copy(); env.pop('_MEIPASS2', None); env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
-    subprocess.Popen(([str(shutil.copy2(sys.executable, tmp_dir / Path(sys.executable).name)), '--aplicar-actualizacion', str(destino), str(datos_dir), str(zip_path), str(manifest_path), str(pub_copia)] + cmd_relanzar if getattr(sys, 'frozen', False) else [sys.executable, str(upd_copia), str(destino), str(datos_dir), str(zip_path), str(manifest_path), str(pub_copia)] + cmd_relanzar), env=env, close_fds=True, start_new_session=True)
+    destino = Path(__file__).resolve().parent
+    subprocess.Popen(
+        [sys.executable, str(upd_copia), str(destino), str(datos_dir), str(zip_path),
+         str(manifest_path), str(pub_copia), sys.executable, str(destino / 'main.py')],
+        env=entorno_relanzamiento(), close_fds=True, start_new_session=True,
+    )
 
 def confirmar_post_actualizacion(ventana):
     pend_path = ruta_datos() / 'Actualizaciones' / 'pendiente_confirmacion.json'
@@ -297,7 +314,7 @@ class Actualizaciones(QDialog):
                 self.btn_instalar.setEnabled(True)
                 self.btn_buscar.setEnabled(True)
                 return
-            if sys.platform == 'win32' and getattr(sys, 'frozen', False):
+            if sys.platform in ('win32', 'darwin') and getattr(sys, 'frozen', False):
                 QCoreApplication.exit(0)
             else:
                 os._exit(0)
@@ -305,12 +322,12 @@ class Actualizaciones(QDialog):
 
 def verificar_notificacion_inicio(ventana):
     confirmar_post_actualizacion(ventana)
-    if '--actualizacion-windows-fallida' in sys.argv:
+    if {'--actualizacion-windows-fallida', '--actualizacion-macos-fallida'}.intersection(sys.argv):
         historial = leer_historial()
         if historial and historial[0].get('estado') == 'Instalación fallida':
             fallo = historial[0]
             QMessageBox.warning(
-                ventana, 'Actualización de Windows incompleta',
+                ventana, 'Actualización incompleta',
                 f"No se pudo instalar v{fallo['version']}. Se abrió la versión anterior.\n\n"
                 f"{fallo['notas']}\n\nPuedes volver a intentarlo desde el Centro de Actualizaciones.",
             )
@@ -322,10 +339,9 @@ def verificar_notificacion_inicio(ventana):
             hv = HiloVerificar(cfg.get('url', URL_GITHUB_DEFAULT), cfg.get('canal', 'produccion'), pub)
             def _notificar(m, raw):
                 if getattr(ventana, '_notificando_upd', False): return
-                if sys.platform == 'win32':
-                    historial = leer_historial()
-                    if historial and historial[0].get('estado') == 'Instalación fallida' and historial[0].get('version') == m['version']:
-                        return
+                historial = leer_historial()
+                if historial and historial[0].get('estado') == 'Instalación fallida' and historial[0].get('version') == m['version']:
+                    return
                 ventana._notificando_upd = True
                 try:
                     if QMessageBox.question(ventana, f'🔔 Nueva actualización disponible · v{m["version"]}', f'JJ SMART AHORROS tiene una nueva versión lista:\n\n{m.get("notes", "")}\n\n¿Deseas actualizar ahora?') == QMessageBox.Yes:

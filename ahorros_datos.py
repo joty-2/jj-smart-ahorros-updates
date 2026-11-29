@@ -220,12 +220,14 @@ class Datos:
             interes_prometido=scalar('SELECT COALESCE(SUM(interes),0) FROM prestamos')
             return {'socios':scalar('SELECT COUNT(*) FROM socios'),'aportes':aportes,'acciones':aportes//ACCION,'caja':self.caja(db),'capital_pendiente':prestado-devuelto,'interes_cobrado':interes,'interes_pendiente':interes_prometido-interes,'aportes_anuales':scalar('SELECT COALESCE(SUM(centavos),0) FROM aportes WHERE fecha BETWEEN ? AND ?',(start,end)),'interes_anual':scalar('SELECT COALESCE(SUM(interes),0) FROM abonos WHERE fecha BETWEEN ? AND ?',(start,end))}
 
-    def movimientos(self):
+    def movimientos(self, socio_id=None):
+        filtro = '' if socio_id is None else ' WHERE socio_id = ?'
+        parametros = () if socio_id is None else (int(socio_id),)
         with self.conexion() as db:return [dict(r) for r in db.execute('''SELECT * FROM (
-        SELECT a.fecha,s.nombre,'APORTE' tipo,a.centavos importe,a.nota,a.creado FROM aportes a JOIN socios s ON s.id=a.socio_id
-        UNION ALL SELECT p.fecha,s.nombre,'PRESTAMO',-p.capital,p.nota,p.creado FROM prestamos p JOIN socios s ON s.id=p.socio_id
-        UNION ALL SELECT a.fecha,s.nombre,'ABONO',a.capital+a.interes,a.nota,a.creado FROM abonos a JOIN prestamos p ON p.id=a.prestamo_id JOIN socios s ON s.id=p.socio_id
-        ) ORDER BY fecha DESC,creado DESC''')]
+        SELECT a.fecha,s.nombre,s.id AS socio_id,'APORTE' tipo,a.centavos importe,a.nota,a.creado FROM aportes a JOIN socios s ON s.id=a.socio_id
+        UNION ALL SELECT p.fecha,s.nombre,s.id AS socio_id,'PRESTAMO',-p.capital,p.nota,p.creado FROM prestamos p JOIN socios s ON s.id=p.socio_id
+        UNION ALL SELECT a.fecha,s.nombre,s.id AS socio_id,'ABONO',a.capital+a.interes,a.nota,a.creado FROM abonos a JOIN prestamos p ON p.id=a.prestamo_id JOIN socios s ON s.id=p.socio_id
+        )''' + filtro + ' ORDER BY fecha DESC,creado DESC', parametros)]
 
     def respaldo(self):
         folder=self.path.parent/'Respaldos';folder.mkdir(exist_ok=True)

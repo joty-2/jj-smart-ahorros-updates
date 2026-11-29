@@ -1,6 +1,7 @@
 import os, re, subprocess, sys, threading
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from PySide6.QtCore import QMimeData, QRectF, Qt, QTimer, QUrl, QUrlQuery
 from PySide6.QtGui import QColor, QImage, QDesktopServices, QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
@@ -31,15 +32,18 @@ def _crear_imagen_wa(nombre_base, titulo_doc, lineas):
     pt.end(); img.save(str(ruta), "PNG"); QApplication.clipboard().setImage(img)
     return ruta
 
-def _crear_pdf_nativo(nombre_base, titulo_doc, lineas):
-    CARPETA_PDF.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    ruta = CARPETA_PDF / f"{nombre_base}_{ts}.pdf"
+def _crear_pdf_nativo(nombre_base, titulo_doc, lineas, ruta=None):
+    if ruta is None:
+        CARPETA_PDF.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        ruta = CARPETA_PDF / f"{nombre_base}_{ts}.pdf"
     writer = QPdfWriter(str(ruta))
     writer.setPageSize(QPageSize(QPageSize.A4))
     writer.setPageOrientation(QPageLayout.Portrait)
     writer.setResolution(150)
     painter = QPainter(writer)
+    if not painter.isActive():
+        raise OSError("No se pudo abrir el archivo PDF para escritura.")
     w = writer.width(); h = writer.height(); y = 120
     painter.setPen(QColor("#00363d"))
     painter.setFont(QFont("Helvetica", 18, QFont.Bold))
@@ -62,7 +66,8 @@ def _crear_pdf_nativo(nombre_base, titulo_doc, lineas):
     painter.setPen(QColor(0, 54, 61, 95))
     painter.setFont(QFont("Helvetica", 11, QFont.Bold))
     painter.drawText(QRectF(0, h - 140, w, 60), Qt.AlignCenter, "JJSMART AHORRO CREADO POR JOSE JOSE BAUTISTA")
-    painter.end()
+    if not painter.end() or not ruta.is_file() or ruta.stat().st_size == 0:
+        raise OSError("El PDF no pudo guardarse completo.")
     return ruta
 
 def _copiar_pdf_al_portapapeles(ruta):
@@ -81,13 +86,13 @@ def _pegar_auto():
         cg.CGEventPost(0, ev)
         time.sleep(0.04)
 
-def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf, html, ancho=450, alto=490, telefono=""):
+def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf, html, ancho=450, alto=490, telefono="", pdf_guardado=None):
     dlg = QDialog(parent); dlg.setWindowTitle(titulo); dlg.resize(ancho, alto)
     layout = QVBoxLayout(dlg); visor = QTextBrowser(); visor.setHtml(html)
     visor.setStyleSheet("background: white; color: #111; border-radius: 8px; padding: 8px;")
     layout.addWidget(visor); btns = QHBoxLayout()
     b_imp = QPushButton("🖨 Imprimir"); b_imp.setStyleSheet("background:#0876d0; color:white; font-weight:bold; padding:8px 12px; border-radius:8px;")
-    b_pdf = QPushButton("📥 Guardar PDF"); b_pdf.setStyleSheet("background:#00a27d; color:white; font-weight:bold; padding:8px 12px; border-radius:8px;")
+    b_pdf = QPushButton("Abrir PDF guardado" if pdf_guardado else "📥 Guardar PDF"); b_pdf.setStyleSheet("background:#00a27d; color:white; font-weight:bold; padding:8px 12px; border-radius:8px;")
     b_dir = QPushButton("📂 Carpeta PDF"); b_dir.setStyleSheet("background:#455a64; color:white; font-weight:bold; padding:8px 12px; border-radius:8px;")
     b_wa = QPushButton("💬 Enviar por WhatsApp"); b_wa.setStyleSheet("background:#1ebe5d; color:white; font-weight:bold; padding:8px 12px; border-radius:8px;")
     b_cer = QPushButton("Cerrar"); b_cer.setStyleSheet("padding:8px 12px; border-radius:8px;")
@@ -98,7 +103,7 @@ def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf
             doc = QTextDocument(); doc.setHtml(html); doc.print_(printer)
     def _pdf():
         try:
-            ruta = _crear_pdf_nativo(nombre_archivo, titulo_doc, lineas_pdf)
+            ruta = pdf_guardado or _crear_pdf_nativo(nombre_archivo, titulo_doc, lineas_pdf)
             if sys.platform.startswith('win'): os.startfile(str(ruta))
             else: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ruta)))
         except Exception as e:
@@ -112,13 +117,14 @@ def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf
         dlg.accept()
         QDesktopServices.openUrl(u)
     def _abrir_dir():
-        CARPETA_PDF.mkdir(parents=True, exist_ok=True)
-        if sys.platform.startswith('win'): os.startfile(str(CARPETA_PDF))
-        else: QDesktopServices.openUrl(QUrl.fromLocalFile(str(CARPETA_PDF)))
+        carpeta = pdf_guardado.parent if pdf_guardado else CARPETA_PDF
+        carpeta.mkdir(parents=True, exist_ok=True)
+        if sys.platform.startswith('win'): os.startfile(str(carpeta))
+        else: QDesktopServices.openUrl(QUrl.fromLocalFile(str(carpeta)))
     b_imp.clicked.connect(_imp); b_pdf.clicked.connect(_pdf); b_dir.clicked.connect(_abrir_dir); b_wa.clicked.connect(_wa); b_cer.clicked.connect(dlg.accept)
     btns.addWidget(b_imp); btns.addWidget(b_pdf); btns.addWidget(b_dir); btns.addWidget(b_wa); btns.addStretch(); btns.addWidget(b_cer); layout.addLayout(btns); dlg.exec()
 
-def imprimir_recibo_aporte(parent, datos, socio_id, fecha, importe_centavos, nota='', op_id=None, hora=None, acumulado_centavos=None):
+def imprimir_recibo_aporte(parent, datos, socio_id, fecha, importe_centavos, nota='', op_id=None, hora=None, acumulado_centavos=None, guardar_pdf=False):
     s = {x["id"]: x for x in datos.socios()}.get(int(socio_id))
     if not s: return
     acum_val = s["ahorro"] if acumulado_centavos is None else int(acumulado_centavos)
@@ -127,13 +133,29 @@ def imprimir_recibo_aporte(parent, datos, socio_id, fecha, importe_centavos, not
     ref_txt = f"  |  Op: {str(op_id)[:8].upper()}" if op_id else ""
     lineas = [(f"Emitido: {ahora}", False), (f"Código: SOC-{s['id']:05d}", True), (f"Socio: {s['nombre']}", True), (f"Teléfono: {s['telefono'] or 'N/D'}", False), (f"Fecha del Aporte: {fecha}", False), (f"Nota: {nota or 'Aporte semanal'}", False), ("--------------------------------------------------", False), (f"MONTO APORTADO: {dinero(importe_centavos)}", True), (f"Acciones Adquiridas (RD$100): {acc:,} acciones", False), (f"AHORRO ACUMULADO TOTAL: {dinero(acum_val)} ({tot:,} acc.)", True)]
     html = f"<div style='font-family:Helvetica,Arial;padding:10px;color:#111;font-size:11px;'><h3 style='margin:0;color:#00363d;font-size:14px;'>JJ SMART AHORROS</h3><p style='margin:2px 0 6px;font-size:10px;color:#555;'>Recibo de Ahorro · {ahora}</p><hr><table style='width:100%;font-size:11px;'><tr><td><b>Código:</b></td><td>SOC-{s['id']:05d}</td></tr><tr><td><b>Socio:</b></td><td>{s['nombre']}</td></tr><tr><td><b>Tel:</b></td><td>{s['telefono'] or 'N/D'}</td></tr><tr><td><b>Fecha:</b></td><td>{fecha}</td></tr><tr><td><b>Nota:</b></td><td>{nota or 'Aporte semanal'}</td></tr></table><hr><table style='width:100%;font-size:11px;background:#f4f8fa;'><tr><td style='padding:4px;'><b>Monto:</b></td><td style='text-align:right;padding:4px;'><b>{dinero(importe_centavos)}</b></td></tr><tr><td style='padding:4px;'><b>Acciones:</b></td><td style='text-align:right;padding:4px;'>{acc:,} acc.</td></tr><tr><td style='padding:4px;'><b>Acumulado:</b></td><td style='text-align:right;padding:4px;'><b>{dinero(acum_val)} ({tot:,} acc.)</b></td></tr></table><div style='margin-top:16px;padding-top:8px;border-top:1px dashed #ccc;text-align:center;font-family:Georgia,'Palatino Linotype','Times New Roman',serif;font-style:italic;color:rgba(0,54,61,0.65);font-size:11.5px;font-weight:600;letter-spacing:1.4px;'>JJSMART AHORRO CREADO POR JOSE JOSE BAUTISTA</div></div>"
-    _mostrar_vista_previa(parent, f"Recibo - {s['nombre']}", f"Recibo_SOC-{s['id']:05d}", "COMPROBANTE INDIVIDUAL DE AHORRO", lineas, html, ancho=430, alto=460, telefono=s["telefono"])
+    nombre = f"Recibo_SOC-{s['id']:05d}"
+    titulo_doc = "COMPROBANTE INDIVIDUAL DE AHORRO"
+    pdf_guardado = None
+    if guardar_pdf and op_id:
+        carpeta = datos.path.parent / 'Recibos_PDF'
+        try:
+            carpeta.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=carpeta) as temporal:
+                generado = _crear_pdf_nativo(nombre, titulo_doc, lineas, Path(temporal) / 'recibo.pdf')
+                if os.name != 'nt':
+                    generado.chmod(0o600)
+                pdf_guardado = generado.replace(carpeta / f'{nombre}_{op_id}.pdf')
+        except OSError as error:
+            QMessageBox.warning(parent, 'Ahorro guardado', f'El aporte quedó registrado. No se pudo guardar el PDF: {error}')
+    _mostrar_vista_previa(parent, f"Recibo - {s['nombre']}", nombre, titulo_doc, lineas, html,
+                          ancho=430, alto=460, telefono=s["telefono"], pdf_guardado=pdf_guardado)
+    return pdf_guardado
 
 def imprimir_estado_cuenta_socio(parent, datos, socio_id):
     sid = int(socio_id); s = {x["id"]: x for x in datos.socios()}.get(sid)
     if not s: return
-    movs = [m for m in datos.movimientos() if m.get("socio_id") == sid or m.get("nombre") == s["nombre"]]
-    prests = [x for x in datos.prestamos() if x.get("socio_id") == sid or x.get("nombre") == s["nombre"]]
+    movs = datos.movimientos(socio_id=sid)
+    prests = [x for x in datos.prestamos() if x["socio_id"] == sid]
     ahora = datetime.now().strftime("%d/%m/%Y %I:%M %p")
     lineas = [(f"Emitido: {ahora}", False), (f"Código: SOC-{s['id']:05d}   |   Tel: {s['telefono'] or 'N/D'}", False), (f"Socio: {s['nombre']}", True), (f"Ahorro Acumulado: {dinero(s['ahorro'])} ({s['ahorro']//ACCION:,} acciones)", True), (f"Deuda Pendiente en Préstamos: {dinero(s['deuda'])}", True), ("--------------------------------------------------", False), ("HISTORIAL DE MOVIMIENTOS:", True)] + [(f"{m['fecha']}  |  {m['tipo']}  |  {dinero(m['importe'])}  {m['nota']}", False) for m in movs] + [("--------------------------------------------------", False), ("PRÉSTAMOS DEL SOCIO:", True)] + [(f"Ref {str(x['id'])[:8]}  |  {x['fecha']}  |  Cap: {dinero(x['capital'])}  |  Pend: {dinero(x['capital_pendiente'])}", False) for x in prests]
     fm = "".join(f"<tr><td style='padding:3px;border-bottom:1px solid #ddd;'>{m['fecha']}</td><td style='padding:3px;border-bottom:1px solid #ddd;'>{m['tipo']}</td><td style='padding:3px;border-bottom:1px solid #ddd;text-align:right;'>{dinero(m['importe'])}</td><td style='padding:3px;border-bottom:1px solid #ddd;'>{m['nota']}</td></tr>" for m in movs) or "<tr><td colspan='4'>Sin movimientos</td></tr>"

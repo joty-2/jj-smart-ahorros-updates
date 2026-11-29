@@ -15,6 +15,14 @@ if __name__ == '__main__' and len(sys.argv) > 1:
                                         Path(paquete), Path(manifiesto), Path(public_key), version)
         sys.exit(0)
 
+    if sys.platform == 'darwin' and sys.argv[1] == '--aplicar-actualizacion-macos':
+        from updater_independiente import ejecutar_actualizacion_macos
+
+        _, _, pid, destino, datos, paquete, manifiesto, clave, version, auxiliar = sys.argv
+        ejecutar_actualizacion_macos(int(pid), Path(destino), Path(datos), Path(paquete),
+                                     Path(manifiesto), Path(clave), version, Path(auxiliar))
+        sys.exit(0)
+
 import cuadre_diario
 import reparto_anual
 if getattr(sys, 'frozen', False):

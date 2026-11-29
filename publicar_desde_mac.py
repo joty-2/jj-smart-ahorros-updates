@@ -8,8 +8,8 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from tempfile import mkdtemp
-from zipfile import ZipFile
+from tempfile import TemporaryDirectory, mkdtemp
+from zipfile import BadZipFile, ZipFile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
@@ -88,16 +88,34 @@ def comprobar_zip(paquete, plataforma):
             raise ValueError(f'{paquete.name} está dañado.')
 
 
+def descargar_paquete(ejecucion, artefacto, plataforma, nombre, destino):
+    for intento in range(1, 4):
+        print(f'Descargando {nombre} ({intento}/3)', flush=True)
+        with TemporaryDirectory(dir=destino) as temporal:
+            try:
+                github('run', 'download', ejecucion, '--name', artefacto, '--dir', temporal)
+                descarga = Path(temporal) / nombre
+                comprobar_zip(descarga, plataforma)
+                return descarga.rename(destino / nombre)
+            except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError):
+                if intento == 3:
+                    raise
+        time.sleep(5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--clave', type=Path, required=True, help='Ruta local de privada.key.')
     parser.add_argument('--notas', required=True, help='Mejoras que verán los usuarios.')
+    parser.add_argument('--piloto', action='store_true', help='Publica como versión preliminar.')
     parser.add_argument('--solo-preparar', action='store_true', help='Compila y firma antes de publicar.')
     args = parser.parse_args()
 
     version = version_fuente()
     etiqueta = f'v{version}'
-    destino = Path.home() / 'Desktop' / f'JJ_AHORROS_PUBLICACION_{version}_ESTABLE'
+    canal = 'piloto' if args.piloto else 'produccion'
+    carpeta = 'PILOTO' if args.piloto else 'ESTABLE'
+    destino = Path.home() / 'Desktop' / f'JJ_AHORROS_PUBLICACION_{version}_{carpeta}'
     clave = args.clave.expanduser().read_bytes()
     privada = Ed25519PrivateKey.from_private_bytes(clave) if len(clave) == 32 else load_pem_private_key(clave, password=None)
     publica = Ed25519PublicKey.from_public_bytes((RAIZ / 'assets/actualizaciones.pub').read_bytes())
@@ -119,14 +137,12 @@ def main():
     # Cada intento usa su propio directorio para no reutilizar paquetes de otra compilación.
     intento = Path(mkdtemp(prefix='compilacion_', dir=destino))
     manifiesto = {
-        'app': 'JJ_SMART_AHORROS', 'version': version, 'stage': 'produccion',
+        'app': 'JJ_SMART_AHORROS', 'version': version, 'stage': canal,
         'created': datetime.now(timezone.utc).isoformat(), 'notes': args.notas, 'packages': {},
     }
     archivos = []
     for plataforma, (artefacto, nombre) in PAQUETES.items():
-        github('run', 'download', id_ejecucion, '--name', artefacto, '--dir', str(intento))
-        paquete = intento / nombre
-        comprobar_zip(paquete, plataforma)
+        paquete = descargar_paquete(id_ejecucion, artefacto, plataforma, nombre, intento)
         manifiesto['packages'][plataforma] = {
             'file': nombre, 'size': paquete.stat().st_size, 'sha256': sha256_archivo(paquete),
             'arch': plataforma.split('-', 1)[1],
@@ -142,7 +158,9 @@ def main():
         archivos.append(str(ruta))
     print(f'Paquetes firmados: {intento}', flush=True)
     if not args.solo_preparar:
-        github('release', 'create', etiqueta, *archivos, '--verify-tag', '--latest',
+        etiqueta_publicada = f'{etiqueta}-piloto' if args.piloto else etiqueta
+        opciones = ('--prerelease', '--latest=false', '--target', sha) if args.piloto else ('--verify-tag', '--latest')
+        github('release', 'create', etiqueta_publicada, *archivos, *opciones,
                '--title', f'JJ SMART AHORROS {version}', '--notes', args.notas)
 
 

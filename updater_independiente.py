@@ -168,6 +168,89 @@ def ejecutar_actualizacion_windows(pid: int, exe_actual: Path, datos_dir: Path, 
         subprocess.Popen(relanzar, env=entorno_relanzamiento(), close_fds=True)
 
 
+def ejecutar_actualizacion_macos(pid: int, app: Path, datos_dir: Path, zip_path: Path,
+                                  manifest_path: Path, pub_path: Path, version: str,
+                                  auxiliar: Path):
+    actualizaciones = datos_dir / 'Actualizaciones'
+    pendiente = actualizaciones / 'pendiente_confirmacion.json'
+    log = actualizaciones / 'ultimo_update.log'
+    fecha = datetime.now()
+    hubo_fallo = False
+    cerrada = False
+    try:
+        limite = time.monotonic() + 30
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                cerrada = True
+                break
+            if time.monotonic() >= limite:
+                raise TimeoutError('JJ SMART AHORROS no terminó de cerrar.')
+            time.sleep(0.25)
+
+        pendiente.unlink(missing_ok=True)
+        manifiesto = verificar_paquete_firmado(zip_path, manifest_path, pub_path)
+        if str(manifiesto['version']) != version:
+            raise ValueError('Cambió la versión solicitada durante la descarga.')
+
+        respaldo = datos_dir / 'Respaldos_Rollback' / fecha.strftime('rollback_%Y%m%d_%H%M%S_%f')
+        respaldo.mkdir(parents=True)
+        base = datos_dir / 'ahorros.db'
+        if base.is_file():
+            copia = respaldo / 'ahorros.db.bak'
+            with closing(sqlite3.connect(base.as_uri() + '?mode=ro', uri=True)) as origen:
+                with closing(sqlite3.connect(copia)) as destino:
+                    origen.backup(destino)
+            if not verificar_integridad_db(copia):
+                raise RuntimeError('El respaldo de ahorros.db no pasó la verificación de integridad.')
+        subprocess.run(['/usr/bin/ditto', str(app), str(respaldo / app.name)], check=True)
+
+        with tempfile.TemporaryDirectory(prefix='.ahorros_update_', dir=app.parent) as carpeta:
+            temporal = Path(carpeta)
+            extraido = temporal / 'extraido'
+            subprocess.run(['/usr/bin/ditto', '-x', '-k', str(zip_path), str(extraido)], check=True)
+            candidatas = list(extraido.glob('*.app'))
+            if len(candidatas) != 1:
+                raise ValueError('El paquete debe contener una sola aplicación de macOS.')
+            candidato = candidatas[0]
+            exe = candidato / 'Contents' / 'MacOS' / Path(sys.executable).name
+            version_archivo = temporal / 'version.txt'
+            subprocess.run([str(exe), '--version-actualizador', str(version_archivo)],
+                           env=entorno_relanzamiento(), check=True, timeout=90)
+            if version_archivo.read_text(encoding='utf-8').strip() != version:
+                raise ValueError(f'La aplicación descargada no informa la versión v{version}.')
+
+            log.write_text(f'[{fecha.isoformat()}] Preparada v{version} para instalar\n', encoding='utf-8')
+            pendiente.write_text(json.dumps({
+                'version': version, 'notes': manifiesto.get('notes', ''), 'fecha': fecha.isoformat()
+            }, ensure_ascii=False, indent=2), encoding='utf-8')
+            anterior = temporal / 'aplicacion_anterior.app'
+            app.rename(anterior)
+            try:
+                candidato.rename(app)
+            except OSError:
+                anterior.rename(app)
+                raise
+        log.write_text(f'[{fecha.isoformat()}] Instalada v{version}\n', encoding='utf-8')
+    except Exception as error:
+        hubo_fallo = True
+        pendiente.unlink(missing_ok=True)
+        registrar_historial(datos_dir, {
+            'version': version, 'fecha': fecha.strftime('%Y-%m-%d %H:%M:%S'),
+            'estado': 'Instalación fallida', 'notas': str(error),
+        })
+        log.write_text(f'[{fecha.isoformat()}] ERROR v{version}: {error}\n', encoding='utf-8')
+    finally:
+        # El asistente es una copia temporal y el proceso actual ya cargó sus dependencias.
+        shutil.rmtree(auxiliar, ignore_errors=True)
+        if cerrada:
+            comando = ['/usr/bin/open', '-n', str(app)]
+            if hubo_fallo:
+                comando.extend(['--args', '--actualizacion-macos-fallida'])
+            subprocess.Popen(comando, env=entorno_relanzamiento(), close_fds=True, start_new_session=True)
+
+
 def ejecutar_actualizacion(destino_app: Path, datos_dir: Path, zip_path: Path, manifest_path: Path, pub_path: Path, cmd_relanzar: list):
     upd_dir = datos_dir / 'Actualizaciones'
     upd_dir.mkdir(parents=True, exist_ok=True)

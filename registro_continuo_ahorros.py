@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QHeaderView, QAbstractItemView, QMessageBox
 )
 from ahorros_datos import ACCION, centavos, dinero
-from impresion_ahorros import imprimir_recibo_aporte
+from impresion_ahorros import imprimir_estado_cuenta_socio, imprimir_recibo_aporte
 
 def abrir_registro_continuo(ventana):
     if not ventana.hay_socios():
@@ -35,7 +35,12 @@ def abrir_registro_continuo(ventana):
     der = QWidget(); vl_der = QVBoxLayout(der)
     lbl_socio_act = QLabel('<b>2. Socio seleccionado:</b> Ninguno')
     lbl_socio_act.setStyleSheet('font-size:14px;color:#00363d;padding:6px;background:#f0fdf4;border:1px solid #86efac;border-radius:6px;')
-    vl_der.addWidget(lbl_socio_act)
+    fila_socio = QHBoxLayout()
+    fila_socio.addWidget(lbl_socio_act, 1)
+    btn_estado = QPushButton('Estado de cuenta')
+    btn_estado.setEnabled(False)
+    fila_socio.addWidget(btn_estado)
+    vl_der.addLayout(fila_socio)
 
     frm = QFormLayout()
     inp_fecha = QDateEdit(QDate.currentDate()); inp_fecha.setCalendarPopup(True); inp_fecha.setDisplayFormat('yyyy-MM-dd')
@@ -93,6 +98,7 @@ def abrir_registro_continuo(ventana):
         s = {x['id']: x for x in ventana.datos.socios()}.get(sid)
         if not s: return
         est['sid'] = sid
+        btn_estado.setEnabled(True)
         lbl_socio_act.setText(f"<b>2. Socio activo:</b> SOC-{s['id']:05d} · {s['nombre']}  |  <b>Saldo:</b> {dinero(s['ahorro'])} ({s['ahorro']//ACCION:,} acc.)")
         _cargar_rec(sid)
 
@@ -106,7 +112,11 @@ def abrir_registro_continuo(ventana):
             if sel_id is not None and s['id'] == sel_id: idx = i
         tbl_soc.blockSignals(False)
         if todos: tbl_soc.selectRow(idx); _sel_soc()
-        else: est['sid'] = None; lbl_socio_act.setText('<b>2. Socio seleccionado:</b> Ninguno'); tbl_rec.setRowCount(0)
+        else:
+            est['sid'] = None
+            btn_estado.setEnabled(False)
+            lbl_socio_act.setText('<b>2. Socio seleccionado:</b> Ninguno')
+            tbl_rec.setRowCount(0)
 
     def _guardar():
         sid = est['sid']
@@ -120,7 +130,13 @@ def abrir_registro_continuo(ventana):
         rec = next((r for r in est['recibos'] if r['id'] == key), None)
         lbl_estado_op.setStyleSheet('background:#dcfce7;color:#166534;padding:6px 10px;border-radius:5px;font-weight:bold;')
         lbl_estado_op.setText(f"✅ Ahorro de {dinero(imp)} guardado (Op. {key[:8].upper()}). Listo para el siguiente socio.")
-        imprimir_recibo_aporte(d, ventana.datos, sid, fec, imp, nt, op_id=key, hora=rec['hora'] if rec else '', acumulado_centavos=rec['acumulado'] if rec else None)
+        pdf = imprimir_recibo_aporte(
+            d, ventana.datos, sid, fec, imp, nt, op_id=key,
+            hora=rec['hora'] if rec else '', acumulado_centavos=rec['acumulado'] if rec else None,
+            guardar_pdf=True,
+        )
+        if pdf:
+            lbl_estado_op.setText(f"✅ Ahorro de {dinero(imp)} y PDF guardados (Op. {key[:8].upper()}).")
 
     def _reimp():
         sid = est['sid']; r = tbl_rec.currentRow()
@@ -128,6 +144,11 @@ def abrir_registro_continuo(ventana):
         rec = est['recibos'][r]
         imprimir_recibo_aporte(d, ventana.datos, sid, rec['fecha'], rec['centavos'], rec['nota'], op_id=rec['id'], hora=rec['hora'], acumulado_centavos=rec['acumulado'])
 
+    def _estado():
+        if est['sid'] is not None:
+            imprimir_estado_cuenta_socio(d, ventana.datos, est['sid'])
+
+    btn_estado.clicked.connect(_estado)
     tbl_soc.itemSelectionChanged.connect(_sel_soc)
     txt_buscar.textChanged.connect(lambda: _cargar_soc(est['sid']))
     btn_limpiar.clicked.connect(lambda: (inp_monto.clear(), inp_nota.clear(), inp_monto.setFocus()))
