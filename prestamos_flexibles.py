@@ -20,6 +20,28 @@ def cuotas_vencidas(primera,hasta):
 TASA_PRESTAMO_INICIAL = 300
 
 
+def tiene_saldo_prestamo(prestamo):
+    return prestamo['capital_pendiente'] > 0 or prestamo['interes_pendiente'] > 0
+
+
+def distribuir_pago(saldo, total, destino):
+    if destino == 'interes':
+        if total > saldo['interes']:
+            raise ValueError('El pago supera el interés pendiente.')
+        return {'capital': 0, 'interes': total}
+    if destino == 'capital':
+        if total > saldo['capital']:
+            raise ValueError('El pago supera el capital pendiente.')
+        return {'capital': total, 'interes': 0}
+    pendiente = saldo['capital'] + saldo['interes']
+    if destino == 'liquidar' and total != pendiente:
+        raise ValueError('El saldo cambió. Revisa el importe antes de liquidar el préstamo.')
+    if total > pendiente:
+        raise ValueError('El pago supera el capital y el interés pendientes.')
+    interes = min(total, saldo['interes'])
+    return {'capital': total - interes, 'interes': interes}
+
+
 def interes_total_prestamo(capital, tasa):
     # La tasa usa centésimas de punto porcentual. Redondear al centavo más próximo.
     DatosBase.monto(tasa)
@@ -149,21 +171,13 @@ class Datos(DatosBase):
             last=db.execute('SELECT MAX(fecha) FROM abonos WHERE prestamo_id=?',(prestamo,)).fetchone()[0]
             if last and fecha<last:raise ValueError('Registra el pago con fecha igual o posterior al ultimo pago de este prestamo.')
             saldo=self._saldo(db,prestamo,fecha)
-            if destino=='interes':
-                if total>saldo['interes']:raise ValueError('El pago supera el interés pendiente.')
-                interest,cap=total,0
-            elif destino=='capital':
-                if total>saldo['capital']:raise ValueError('El pago supera el capital pendiente.')
-                interest,cap=0,total
-            else:
-                if total>saldo['capital']+saldo['interes']:raise ValueError('El pago supera el capital y el interés pendientes.')
-                interest=min(total,saldo['interes']);cap=total-interest
-            if cap>saldo['capital']:raise ValueError('El pago supera el capital pendiente.')
+            pago = distribuir_pago(saldo, total, destino)
+            cap, interest = pago['capital'], pago['interes']
             db.execute('INSERT INTO abonos(id,prestamo_id,fecha,capital,interes,nota) VALUES (?,?,?,?,?,?)',(key,prestamo,fecha,cap,interest,nota))
             if saldo['plan'] and cap==saldo['capital']:
                 db.execute('UPDATE prestamos_mensuales SET liquidado_fecha=? WHERE prestamo_id=?',(fecha,prestamo))
             self.validar_caja(db)
-            return {'capital':cap,'interes':interest}
+            return pago
 
     def abonar(self,key,prestamo,fecha,capital,interes,nota=''):
         # Mantener la API anterior para prestamos antiguos. El flujo nuevo usa pagar().

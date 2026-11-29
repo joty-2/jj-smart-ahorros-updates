@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
     QDialog,QFormLayout,QLineEdit,QDialogButtonBox,QMessageBox,QComboBox,QDateEdit,
     QFileDialog,QInputDialog,QAbstractItemView)
 from ahorros_datos import centavos,dinero,ACCION
-from prestamos_flexibles import Datos
+from prestamos_flexibles import Datos, tiene_saldo_prestamo
 
 STYLE='\n* {font-family:Arial;font-size:13px;}\nQWidget {background:#0B1422;color:#E5EEF8;}\nQWidget#side {background:#0E1D30;border-right:1px solid #22364C;}\nQWidget#page {background:#0B1422;}\nQFrame#card {background:#13243A;border:1px solid #29415B;border-radius:14px;}\nQFrame#hero {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #123C51,stop:1 #12283F);border:1px solid #226276;border-radius:14px;}\nQLabel {background:transparent;border:none;}\nQLabel#page_title {font-size:25px;font-weight:bold;color:#F1F7FD;}\nQLabel#subtitle {color:#8EA8C1;font-size:13px;}\nQLabel#metric_title {color:#91ABC5;font-size:12px;}\nQLabel#metric_value {font-size:23px;font-weight:bold;color:#F0F8FF;}\nQLabel#metric_note {font-size:11px;color:#8EA8C1;}\nQLabel#section_title {font-size:16px;font-weight:bold;color:#E8F3FD;}\nQLabel#titulo {font-size:25px;font-weight:bold;color:#42D9CE;}\nQLineEdit,QComboBox,QDateEdit {background:#13263D;color:#F1F7FD;border:1px solid #365673;border-radius:8px;padding:10px;selection-background-color:#086CB5;}\nQComboBox QAbstractItemView {background:#152A41;color:white;selection-background-color:#087AB8;}\nQPushButton {background:#086AC7;color:white;border:1px solid #218BE8;border-radius:9px;padding:11px 14px;font-weight:bold;}\nQPushButton:hover {background:#0B81E4;border-color:#45AEFF;}\nQPushButton:pressed {background:#0755A1;}\nQPushButton:disabled {background:#22364A;color:#7891AA;border-color:#2D4358;}\nQPushButton#primary {background:#12A89C;color:#061D26;border:1px solid #49D7CA;}\nQPushButton#primary:hover {background:#37C7B8;}\nQPushButton#secondary {background:#192D45;border-color:#34526F;color:#D7E8F9;}\nQPushButton#nav {background:transparent;border:none;text-align:left;padding:13px 16px;color:#A6BAD0;font-size:14px;font-weight:normal;}\nQPushButton#nav:hover {background:#172C44;color:#F3F8FF;}\nQPushButton#nav:checked {background:#153D52;color:#51E0D0;border-left:3px solid #39D3C1;font-weight:bold;}\nQTableWidget {background:#102035;alternate-background-color:#13263C;border:1px solid #29405A;border-radius:10px;gridline-color:#213A53;selection-background-color:#1B5374;selection-color:white;}\nQTableWidget::item {padding:8px;border-bottom:1px solid #20364B;}\nQHeaderView::section {background:#182D44;color:#91ADC8;padding:11px 8px;border:none;border-bottom:1px solid #2C4864;font-size:12px;font-weight:bold;}\nQTabWidget::pane {border:0;background:#0B1422;}\nQScrollArea {border:none;background:#0B1422;}\nQScrollBar:vertical {background:#101F31;width:10px;margin:0;}\nQScrollBar::handle:vertical {background:#365774;min-height:36px;border-radius:5px;}\nQScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}\nQScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:none;}\nQStatusBar {background:#0C1B2B;border-top:1px solid #223A51;}\nQStatusBar QLabel {font-size:11px;color:#A9BED3;padding:3px 8px;}\nQDialog {background:#0E1E31;}\n'
 
@@ -197,6 +197,9 @@ class Ventana(QMainWindow):
         self.buscar_prestamos.setAccessibleName('Buscar préstamos por nombre del socio o referencia')
         self.buscar_prestamos.setClearButtonEnabled(True)
         prestamos_tab.layout().insertWidget(1, self.buscar_prestamos)
+        self.resumen_prestamos = QLabel()
+        self.resumen_prestamos.setObjectName('subtitle')
+        prestamos_tab.layout().insertWidget(2, self.resumen_prestamos)
         self.buscar_prestamos.textChanged.connect(self.filtrar_prestamos)
         _,self.balance_table=self.tabla(['Concepto','Importe'],'Balance',[('Actualizar',self.refrescar),('Resumen anual',self.anual)])
         for table in (self.socios_table,self.aportes_table,self.prestamos_table,self.balance_table):
@@ -267,10 +270,14 @@ class Ventana(QMainWindow):
         consulta = texto.strip().casefold()
         consulta_nombre = normalizar_nombre(consulta)
         filas = []
+        pendientes = 0
         for prestamo in self.prestamos:
+            if not tiene_saldo_prestamo(prestamo):
+                continue
             if (consulta_nombre not in normalizar_nombre(prestamo['nombre'])
                     and consulta not in prestamo['id'].casefold()):
                 continue
+            pendientes += prestamo['capital_pendiente'] + prestamo['interes_pendiente']
             interes = (dinero(prestamo['interes_mensual']) + ' al mes'
                        if prestamo['plan_mensual'] else dinero(prestamo['interes']))
             filas.append((
@@ -279,6 +286,9 @@ class Ventana(QMainWindow):
                 dinero(prestamo['capital_pendiente']), dinero(prestamo['interes_pendiente']),
             ))
         self.llenar(self.prestamos_table, filas)
+        self.resumen_prestamos.setText(
+            f'Préstamos pendientes: {len(filas)} · Saldo pendiente: {dinero(pendientes)}'
+        )
 
     def refrescar(self):
         try:

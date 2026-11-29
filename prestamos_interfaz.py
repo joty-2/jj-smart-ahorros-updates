@@ -1,11 +1,12 @@
 """Formularios de préstamos y abonos a capital e interés."""
 import re
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QComboBox,
     QPushButton,QTableWidget,QHeaderView,QMessageBox,QAbstractItemView,QDialogButtonBox)
 from ahorros_datos import centavos,dinero
-from prestamos_flexibles import interes_total_prestamo
+from prestamos_flexibles import distribuir_pago, interes_total_prestamo, tiene_saldo_prestamo
 
 
 def tabla(parent,title,headers,rows,note=''):
@@ -108,7 +109,7 @@ def crear_prestamo(w, Formulario):
 
 def corregir_interes(w, Formulario):
     prestamos = [p for p in w.datos.prestamos()
-                 if p['capital_pendiente'] + p['interes_pendiente'] > 0]
+                 if tiene_saldo_prestamo(p)]
     if not prestamos:
         QMessageBox.information(w, 'Corregir interés', 'No hay préstamos pendientes por corregir.')
         return
@@ -161,71 +162,123 @@ def corregir_interes(w, Formulario):
     d.exec()
 
 
-def registrar_pago(w,Formulario):
-    loans=[p for p in w.datos.prestamos() if p['capital_pendiente']+p['interes_pendiente']>0]
-    if not loans:QMessageBox.information(w,'Pagos','No hay préstamos pendientes.');return
-    d=Formulario('Registrar pago de préstamo',w);d.resize(600,450)
-    loan=QComboBox()
-    for p in loans:loan.addItem(f"{p['nombre']} · {p['id'][:8]} · {p['fecha']}",p['id'])
-    tipo_pago=QComboBox();tipo_pago.addItem('Solo Interés','interes');tipo_pago.addItem('Solo Capital','capital')
-    d.form.addRow('Préstamo:',loan);d.form.addRow('Aplicar pago a:',tipo_pago);fecha=d.fecha();total=d.texto('Monto a pagar RD$:');nota=d.texto('Nota (opcional):');key=str(uuid4())
-    btn_full=QPushButton('Usar cantidad completa pendiente')
-    d.form.addRow('',btn_full)
+def registrar_pago(w, Formulario):
+    prestamos = [p for p in w.datos.prestamos() if tiene_saldo_prestamo(p)]
+    if not prestamos:
+        QMessageBox.information(w, 'Pagos', 'No hay préstamos pendientes.')
+        return
+
+    d = Formulario('Registrar pago de préstamo', w)
+    d.resize(600, 450)
+    prestamo = QComboBox()
+    for p in prestamos:
+        prestamo.addItem(f"{p['nombre']} · {p['id'][:8]} · {p['fecha']}", p['id'])
+    tipo = QComboBox()
+    tipo.addItem('Solo interés', 'interes')
+    tipo.addItem('Solo capital', 'capital')
+    tipo.addItem('Pagar saldo completo', 'liquidar')
+    d.form.addRow('Préstamo:', prestamo)
+    d.form.addRow('Aplicar pago a:', tipo)
+    fecha = d.fecha()
+    monto = d.texto('Monto a pagar RD$:')
+    nota = d.texto('Nota (opcional):')
+    key = str(uuid4())
+    boton_completo = QPushButton('Usar cantidad completa pendiente')
+    d.form.addRow('', boton_completo)
+
+    def saldo_actual():
+        return w.datos.saldo_pago(prestamo.currentData(), fecha.date().toString('yyyy-MM-dd'))
+
+    def texto_monto(centavos_monto):
+        return f'{Decimal(centavos_monto) / 100:.2f}'
+
     def llenar_completo():
-        s=w.datos.saldo_pago(loan.currentData(),fecha.date().toString('yyyy-MM-dd'))
-        val=s['interes'] if tipo_pago.currentData()=='interes' else s['capital']
-        total.setText(f"{val/100:.2f}")
-    btn_full.clicked.connect(llenar_completo)
-    def distribution():
-        saldo=w.datos.saldo_pago(loan.currentData(),fecha.date().toString('yyyy-MM-dd'));amount=centavos(total.text() or '0')
-        dest=tipo_pago.currentData()
-        if dest=='interes':
-            if amount>saldo['interes']:raise ValueError(f"El interés pendiente en esta fecha es {dinero(saldo['interes'])}. Indica un abono hasta ese importe.")
-            interest,cap=amount,0
-        else:
-            if amount>saldo['capital']:raise ValueError(f"El capital pendiente es {dinero(saldo['capital'])}. Indica un abono hasta ese importe.")
-            interest,cap=0,amount
-        return saldo,amount,interest,cap
-    def show():
         try:
-            saldo,amount,interest,cap=distribution()
-            detalle='\nInterés total del préstamo: '+dinero(saldo['prestamo']['interes']) if saldo['plan'] is None else '\nInterés mensual anterior: '+dinero(saldo['plan']['interes_mensual'])
-            d.info.setText('Interés pendiente: '+dinero(saldo['interes'])+'\nCapital pendiente: '+dinero(saldo['capital'])+detalle+'\n\nEste pago: '+dinero(interest)+' a interés y '+dinero(cap)+' a capital.')
-        except Exception as e:d.info.setText(str(e))
-    loan.currentIndexChanged.connect(show);tipo_pago.currentIndexChanged.connect(show);fecha.dateChanged.connect(show);total.textChanged.connect(show);show()
-    def save():
+            monto.setText(texto_monto(saldo_actual()[tipo.currentData()]))
+        except ValueError as error:
+            d.info.setText(str(error))
+
+    def vista_pago():
+        saldo = saldo_actual()
+        destino = tipo.currentData()
+        total = saldo['capital'] + saldo['interes'] if destino == 'liquidar' else centavos(monto.text() or '0')
+        return saldo, total, distribuir_pago(saldo, total, destino)
+
+    def mostrar():
+        liquidar = tipo.currentData() == 'liquidar'
+        monto.setReadOnly(liquidar)
+        boton_completo.setVisible(not liquidar)
         try:
-            saldo,amount,interest,cap=distribution()
-            if amount<=0:raise ValueError('Introduce el monto recibido.')
+            saldo, total, pago = vista_pago()
+            if liquidar:
+                monto.blockSignals(True)
+                monto.setText(texto_monto(total))
+                monto.blockSignals(False)
+            d.info.setText(
+                f"Interés pendiente: {dinero(saldo['interes'])}\n"
+                f"Capital pendiente: {dinero(saldo['capital'])}\n\n"
+                f"Este pago: {dinero(pago['interes'])} a interés y {dinero(pago['capital'])} a capital."
+            )
+        except ValueError as error:
+            d.info.setText(str(error))
+
+    def guardar():
+        try:
+            saldo, total, pago = vista_pago()
+            if total <= 0:
+                raise ValueError('Introduce el monto recibido.')
+            interes, capital = pago['interes'], pago['capital']
             mensaje = (
-                f"Pago recibido: {dinero(amount)}\n\n"
+                f"Pago recibido: {dinero(total)}\n\n"
                 f"Interés pendiente antes del pago: {dinero(saldo['interes'])}\n"
-                f"Abono a interés: {dinero(interest)}\n"
-                f"Interés que queda pendiente: {dinero(saldo['interes']-interest)}\n\n"
+                f"Abono a interés: {dinero(interes)}\n"
+                f"Interés que queda pendiente: {dinero(saldo['interes']-interes)}\n\n"
                 f"Capital antes del pago: {dinero(saldo['capital'])}\n"
-                f"Abono a capital: {dinero(cap)}\n"
-                f"Capital que queda pendiente: {dinero(saldo['capital']-cap)}\n\n"
+                f"Abono a capital: {dinero(capital)}\n"
+                f"Capital que queda pendiente: {dinero(saldo['capital']-capital)}\n\n"
                 "¿Guardar este pago?"
             )
-            if QMessageBox.question(d,'Confirmar pago',mensaje,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
-            pid,fec_iso,nt_txt,dest_sel=loan.currentData(),fecha.date().toString('yyyy-MM-dd'),nota.text(),tipo_pago.currentData()
-            d.registrar(lambda:w.datos.pagar(key,pid,fec_iso,amount,nt_txt,dest_sel),'Pago guardado: '+dinero(interest)+' a interés y '+dinero(cap)+' a capital.',w)
-            if d.result()==QDialog.Accepted:
+            if QMessageBox.question(d, 'Confirmar pago', mensaje, QMessageBox.Yes | QMessageBox.No,
+                                    QMessageBox.No) != QMessageBox.Yes:
+                return
+
+            pid = prestamo.currentData()
+            fecha_iso = fecha.date().toString('yyyy-MM-dd')
+            nota_texto = nota.text()
+            destino = tipo.currentData()
+            pago_guardado = {}
+
+            def registrar():
+                pago_guardado.update(w.datos.pagar(key, pid, fecha_iso, total, nota_texto, destino))
+
+            d.registrar(registrar, 'Pago guardado.', w)
+            if d.result() == QDialog.Accepted:
                 from impresion_ahorros import imprimir_recibo_prestamo
-                pendiente = w.datos.saldo_pago(pid, fec_iso)
+                pendiente = w.datos.saldo_pago(pid, fecha_iso)
                 imprimir_recibo_prestamo(
-                    w, w.datos, pid, fec_iso, interest, cap,
-                    pendiente['capital'], pendiente['interes'], nt_txt, key,
+                    w, w.datos, pid, fecha_iso, pago_guardado['interes'], pago_guardado['capital'],
+                    pendiente['capital'], pendiente['interes'], nota_texto, key,
                 )
-        except Exception as e:QMessageBox.warning(d,'No se registró',str(e))
-    d.buttons.accepted.connect(save);d.exec()
+        except Exception as error:
+            QMessageBox.warning(d, 'Pago de préstamo', str(error))
+
+    boton_completo.clicked.connect(llenar_completo)
+    prestamo.currentIndexChanged.connect(mostrar)
+    tipo.currentIndexChanged.connect(mostrar)
+    fecha.dateChanged.connect(mostrar)
+    monto.textChanged.connect(mostrar)
+    d.buttons.accepted.connect(guardar)
+    mostrar()
+    d.exec()
 
 
 def ver_cuotas(w):
     loans=w.datos.prestamos()
     if not loans:QMessageBox.information(w,'Cuotas','No hay préstamos registrados.');return
     d=QDialog(w);d.setWindowTitle('Cuotas y pagos registrados');d.resize(660,280);layout=QVBoxLayout(d);choice=QComboBox()
-    for p in loans:choice.addItem(f"{p['nombre']} · {p['id'][:8]} · {p['fecha']}",p['id'])
+    for p in loans:
+        estado = 'Pendiente' if tiene_saldo_prestamo(p) else 'Saldado'
+        choice.addItem(f"{p['nombre']} · {p['id'][:8]} · {p['fecha']} · {estado}", p['id'])
     layout.addWidget(choice)
     def schedule():
         mostrar_plan(w,choice.currentData())
