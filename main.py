@@ -1,4 +1,5 @@
 import sys
+import unicodedata
 from pathlib import Path
 
 if __name__ == '__main__' and len(sys.argv) > 1:
@@ -259,10 +260,16 @@ class Ventana(QMainWindow):
             for j,value in enumerate(row):table.setItem(i,j,QTableWidgetItem(str(value)))
 
     def filtrar_prestamos(self, texto):
+        def normalizar_nombre(nombre):
+            descompuesto = unicodedata.normalize('NFD', nombre.casefold())
+            return ''.join(letra for letra in descompuesto if not unicodedata.combining(letra))
+
         consulta = texto.strip().casefold()
+        consulta_nombre = normalizar_nombre(consulta)
         filas = []
         for prestamo in self.prestamos:
-            if consulta not in prestamo['nombre'].casefold() and consulta not in prestamo['id'].casefold():
+            if (consulta_nombre not in normalizar_nombre(prestamo['nombre'])
+                    and consulta not in prestamo['id'].casefold()):
                 continue
             interes = (dinero(prestamo['interes_mensual']) + ' al mes'
                        if prestamo['plan_mensual'] else dinero(prestamo['interes']))
