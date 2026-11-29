@@ -17,10 +17,17 @@ PROTEGIDOS = {
     'publicar_app_mac.py', 'generar_mejora_mac.py', 'updater_independiente.py',
     'panel_propietario.py',
 }
-POLITICA_CODEX = (
-    'permissions.jj_mejoras={extends=":workspace",'
-    'filesystem={":root"="deny",":minimal"="read"},network={enabled=false}}'
-)
+def politica_codex():
+    # Seatbelt necesita leer el entorno de ejecución de Homebrew al relanzar Codex.
+    # El directorio personal (incluidos los datos y la clave) queda fuera del borrador.
+    hogar = Path.home()
+    limites = {":root": "read", ":minimal": "read"}
+    for ruta in (Path('/Users'), Path('/Volumes'), hogar, hogar.resolve()):
+        limites[str(ruta)] = "deny"
+    filesystem = ','.join(
+        f'{json.dumps(ruta, ensure_ascii=False)}="{acceso}"' for ruta, acceso in limites.items()
+    )
+    return f'permissions.jj_mejoras={{extends=":workspace",filesystem={{{filesystem}}},network={{enabled=false}}}}'
 
 
 def git(repo, *argumentos):
@@ -49,9 +56,9 @@ def codex_generar(codex, borrador, solicitud):
     for nombre in ('GH_TOKEN', 'GITHUB_TOKEN', 'GIT_ASKPASS', 'SSH_AUTH_SOCK', 'OPENAI_API_KEY'):
         env.pop(nombre, None)
     subprocess.run(
-        [codex, 'exec', '--strict-config', '--ignore-user-config', '--ignore-rules', '--ephemeral',
-         '-c', 'default_permissions="jj_mejoras"', '-c', POLITICA_CODEX,
-         '-c', 'approval_policy="never"', '--color', 'never', '-'],
+        [str(Path(codex).resolve()), 'exec', '--strict-config', '--ignore-user-config', '--ignore-rules', '--ephemeral',
+         '-c', 'default_permissions="jj_mejoras"', '-c', politica_codex(),
+         '-c', 'approval_policy="never"', '-c', 'allow_login_shell=false', '--color', 'never', '-'],
         cwd=borrador, input=instruccion, text=True, check=True, env=env,
     )
 
