@@ -219,7 +219,7 @@ def imprimir_recibo_prestamo(parent, datos, prestamo_id, fecha, interes_centavos
     tipo_txt = 'Solo Interés' if capital_centavos == 0 else ('Solo Capital' if interes_centavos == 0 else 'Interés y Capital')
     resumen_pago = [
         ('Total pagado', tot_pag, True),
-        ('Interés vencido antes del pago', interes_centavos + int_restante, False),
+        ('Interés pendiente antes del pago', interes_centavos + int_restante, False),
         ('Abono a interés', interes_centavos, False),
         ('Interés que queda pendiente', int_restante, True),
         ('Capital antes del pago', capital_centavos + cap_restante, False),
@@ -235,4 +235,3 @@ def imprimir_recibo_prestamo(parent, datos, prestamo_id, fecha, interes_centavos
     lineas = [(f"Emitido: {ahora}", False), (f"Código: SOC-{s['id']:05d}", True), (f"Socio: {s['nombre']}", True), (f"Teléfono: {s['telefono'] or 'N/D'}", False), (f"Préstamo Ref: {str(prestamo_id)[:8].upper()}", False), (f"Fecha del Pago: {fecha}", False), (f"Modalidad: {tipo_txt}", True), (f"Nota: {nota or 'Pago de préstamo'}", False), ("--------------------------------------------------", False)] + [(f"{etiqueta}: {dinero(monto)}", resaltar) for etiqueta, monto, resaltar in resumen_pago]
     html = f"<div style='font-family:Helvetica,Arial;padding:10px;color:#111;font-size:11px;'><h3 style='margin:0;color:#00363d;font-size:14px;'>JJ SMART AHORROS</h3><p style='margin:2px 0 6px;font-size:10px;color:#555;'>Recibo de Pago de Préstamo · {ahora}</p><hr><table style='width:100%;font-size:11px;'><tr><td><b>Código:</b></td><td>SOC-{s['id']:05d}</td></tr><tr><td><b>Socio:</b></td><td>{s['nombre']}</td></tr><tr><td><b>Tel:</b></td><td>{s['telefono'] or 'N/D'}</td></tr><tr><td><b>Préstamo:</b></td><td>{str(prestamo_id)[:8].upper()}</td></tr><tr><td><b>Fecha:</b></td><td>{fecha}</td></tr><tr><td><b>Modalidad:</b></td><td><b>{tipo_txt}</b></td></tr><tr><td><b>Nota:</b></td><td>{nota or 'Pago de préstamo'}</td></tr></table><hr><table style='width:100%;font-size:11px;background:#f4f8fa;'>{filas_pago}</table>{FIRMA_RECIBO_HTML}</div>"
     _mostrar_vista_previa(parent, f"Recibo Préstamo - {s['nombre']}", f"Recibo_Prestamo_SOC-{s['id']:05d}", "COMPROBANTE DE PAGO DE PRÉSTAMO", lineas, html, ancho=480, alto=550, telefono=s["telefono"])
-

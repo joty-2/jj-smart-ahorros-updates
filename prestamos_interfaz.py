@@ -1,11 +1,11 @@
-"""Formularios del plan mensual y pagos con capital variable."""
+"""Formularios de préstamos y abonos a capital e interés."""
 import re
+from datetime import date
 from uuid import uuid4
-from PySide6.QtCore import QDate
-from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QComboBox,QLineEdit,
-    QDateEdit,QSpinBox,QPushButton,QTableWidget,QHeaderView,QMessageBox,QAbstractItemView)
+from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QComboBox,
+    QPushButton,QTableWidget,QHeaderView,QMessageBox,QAbstractItemView,QDialogButtonBox)
 from ahorros_datos import centavos,dinero
-from prestamos_flexibles import mes
+from prestamos_flexibles import interes_total_prestamo
 
 
 def tabla(parent,title,headers,rows,note=''):
@@ -24,15 +24,23 @@ def _capital_e_interes(texto):
     capital = centavos(texto)
     if capital <= 0:
         raise ValueError('Escribe el capital del préstamo.')
-    # El interés se redondea al centavo más próximo, con mitades hacia arriba.
-    return capital, (capital * 3 + 50) // 100
+    return capital, interes_total_prestamo(capital)
 
 
-def crear_prestamo(w,Formulario):
-    if not w.hay_socios():return
-    d=Formulario('Préstamo: cuotas e interés mensual',w);d.resize(620,550)
-    socio=d.socio(w.datos);fecha=d.fecha();capital=d.texto('Capital a entregar RD$:')
-    interes=QLabel('—');d.form.addRow('Interés mensual fijo (3 % del capital):',interes)
+def crear_prestamo(w, Formulario):
+    if not w.hay_socios():
+        return
+
+    d = Formulario('Nuevo préstamo', w)
+    socio = d.socio(w.datos)
+    fecha = d.fecha()
+    capital = d.texto('Capital a entregar RD$:')
+    interes = QLabel('—')
+    d.form.addRow('Interés único (3 % del capital):', interes)
+    nota = d.texto('Acuerdo / nota:')
+    key = str(uuid4())
+    d.info.setText('Puedes registrar abonos parciales a capital o interés por separado.')
+
     def mostrar_interes(texto):
         try:
             _, monto = _capital_e_interes(texto)
@@ -40,34 +48,86 @@ def crear_prestamo(w,Formulario):
             interes.setText('—')
         else:
             interes.setText(dinero(monto))
+
+    def guardar():
+        try:
+            capital_centavos, interes_centavos = _capital_e_interes(capital.text())
+            socio_id = socio.currentData()
+            fecha_iso = fecha.date().toString('yyyy-MM-dd')
+            nota_texto = nota.text()
+            mensaje = (
+                f"Socio: {socio.currentText()}\nCapital: {dinero(capital_centavos)}\n"
+                f"Interés único (3 %): {dinero(interes_centavos)}\n"
+                f"Total inicial: {dinero(capital_centavos + interes_centavos)}\n\n"
+                "¿Registrar el desembolso?"
+            )
+            if QMessageBox.question(d, 'Confirmar préstamo', mensaje, QMessageBox.Yes | QMessageBox.No,
+                                    QMessageBox.No) != QMessageBox.Yes:
+                return
+            d.registrar(
+                lambda: w.datos.prestar_interes_unico(key, socio_id, fecha_iso, capital_centavos, nota_texto),
+                'Préstamo guardado.', w,
+            )
+        except ValueError as error:
+            QMessageBox.warning(d, 'No se registró', str(error))
+
     capital.textChanged.connect(mostrar_interes)
-    cuotas=QSpinBox();cuotas.setRange(1,1200);cuotas.setValue(12);d.form.addRow('Cuotas previstas (meses):',cuotas)
-    primera=QDateEdit(fecha.date().addMonths(1));primera.setCalendarPopup(True);primera.setDisplayFormat('dd/MM/yyyy');d.form.addRow('Primera cuota de interés:',primera)
-    fecha.dateChanged.connect(lambda value:primera.setDate(value.addMonths(1)))
-    nota=d.texto('Acuerdo / nota:');key=str(uuid4())
-    d.info.setText('La cuota no tiene un capital fijo: el socio paga el interés vencido y abona al capital lo que pueda.\nEl interés mensual no disminuye por abonos parciales. Al saldar el capital, no se cobran intereses futuros.\nEl plazo es previsto: si queda capital después, el interés mensual continúa hasta saldarlo.')
-    preview=QPushButton('Ver cuotas y montos previstos');d.layout().insertWidget(d.layout().count()-1,preview)
-    def schedule():
+    d.buttons.accepted.connect(guardar)
+    d.exec()
+
+
+def corregir_interes(w, Formulario):
+    prestamos = [p for p in w.datos.prestamos()
+                 if p['capital_pendiente'] + p['interes_pendiente'] > 0
+                 and (p['plan_mensual'] or p['interes'] != interes_total_prestamo(p['capital']))]
+    if not prestamos:
+        QMessageBox.information(w, 'Corregir interés', 'No hay préstamos pendientes por corregir.')
+        return
+
+    d = Formulario('Aplicar interés único a un préstamo existente', w)
+    opciones = QComboBox()
+    for p in prestamos:
+        opciones.addItem(f"{p['nombre']} · {p['id'][:8]} · {p['fecha']}", p['id'])
+    d.form.addRow('Préstamo:', opciones)
+    propuesta = None
+    guardar_boton = d.buttons.button(QDialogButtonBox.Save)
+
+    def mostrar_propuesta():
+        nonlocal propuesta
         try:
-            c,m=_capital_e_interes(capital.text());primera_iso=primera.date().toString('yyyy-MM-dd')
-            rows=[(i+1,mes(primera_iso,i),dinero(m),dinero(c//cuotas.value()+(1 if i<c%cuotas.value() else 0)),dinero(m+c//cuotas.value()+(1 if i<c%cuotas.value() else 0))) for i in range(cuotas.value())]
-            tabla(w,'Plan previsto del préstamo',['Cuota','Fecha','Interés fijo','Capital sugerido','Total orientativo'],rows,
-                'Capital: '+dinero(c)+'. Capital repartido entre los meses elegidos SOLO como orientación: el socio puede abonar más o menos. Primero paga el interés vencido. No se cobran intereses futuros al saldar.')
-        except Exception as e:QMessageBox.warning(d,'Plan',str(e))
-    preview.clicked.connect(schedule)
-    def save():
-        try:
-            c,m=_capital_e_interes(capital.text());f=fecha.date().toString('yyyy-MM-dd');p=primera.date().toString('yyyy-MM-dd')
-            w.datos.monto(c,True);w.datos.monto(m)
-            if p<f:raise ValueError('La primera cuota no puede ser anterior al desembolso.')
-            text=f"Socio: {socio.currentText()}\nCapital: {dinero(c)}\nInterés mensual fijo (3 %): {dinero(m)}\nCuotas previstas: {cuotas.value()}\nPrimera cuota: {primera.date().toString('dd/MM/yyyy')}\n\nCapital variable, primero interés vencido. ¿Registrar el desembolso?"
-            if QMessageBox.question(d,'Confirmar préstamo',text,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
-            def registrar():
-                w.datos.prestar_mensual(key,socio.currentData(),f,c,m,cuotas.value(),p,nota.text())
-            d.registrar(registrar,'Préstamo y plan mensual guardados. El capital de cada cuota es orientativo, no obligatorio.',w)
-            if d.result()==QDialog.Accepted:mostrar_plan(w,key)
-        except Exception as e:QMessageBox.warning(d,'No se registró',str(e))
-    d.buttons.accepted.connect(save);d.exec()
+            propuesta = w.datos.propuesta_interes_unico(opciones.currentData())
+        except ValueError as error:
+            propuesta = None
+            d.info.setText(str(error))
+            guardar_boton.setEnabled(False)
+            return
+
+        d.info.setText(
+            f"Capital original: {dinero(propuesta['capital_original'])}\n"
+            f"Capital pendiente: {dinero(propuesta['capital_pendiente'])}\n"
+            f"Interés pendiente actual: {dinero(propuesta['interes_pendiente_anterior'])}\n"
+            f"Nuevo interés total (3 %): {dinero(propuesta['interes_nuevo'])}\n"
+            f"Interés ya abonado: {dinero(propuesta['interes_pagado'])}\n"
+            f"Interés pendiente después del cambio: {dinero(propuesta['interes_pendiente_nuevo'])}"
+        )
+        guardar_boton.setEnabled(True)
+
+    def guardar():
+        if propuesta is None:
+            return
+        identificador = opciones.currentData()
+        mensaje = d.info.text() + '\n\n¿Aplicar este cambio al préstamo seleccionado?'
+        if QMessageBox.question(d, 'Confirmar cambio de interés', mensaje,
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            d.registrar(
+                lambda: w.datos.corregir_interes_unico(identificador, propuesta),
+                'Interés corregido. Los abonos registrados se conservaron.', w,
+            )
+
+    opciones.currentIndexChanged.connect(mostrar_propuesta)
+    d.buttons.accepted.connect(guardar)
+    mostrar_propuesta()
+    d.exec()
 
 
 def registrar_pago(w,Formulario):
@@ -98,8 +158,8 @@ def registrar_pago(w,Formulario):
     def show():
         try:
             saldo,amount,interest,cap=distribution()
-            legacy='\nPréstamo anterior: conserva su interés total acordado.' if saldo['plan'] is None else '\nInterés mensual fijo: '+dinero(saldo['plan']['interes_mensual'])
-            d.info.setText('Interés vencido pendiente: '+dinero(saldo['interes'])+'\nCapital pendiente: '+dinero(saldo['capital'])+legacy+'\n\nEste pago: '+dinero(interest)+' a interés y '+dinero(cap)+' a capital.')
+            detalle='\nInterés total del préstamo: '+dinero(saldo['prestamo']['interes']) if saldo['plan'] is None else '\nInterés mensual anterior: '+dinero(saldo['plan']['interes_mensual'])
+            d.info.setText('Interés pendiente: '+dinero(saldo['interes'])+'\nCapital pendiente: '+dinero(saldo['capital'])+detalle+'\n\nEste pago: '+dinero(interest)+' a interés y '+dinero(cap)+' a capital.')
         except Exception as e:d.info.setText(str(e))
     loan.currentIndexChanged.connect(show);tipo_pago.currentIndexChanged.connect(show);fecha.dateChanged.connect(show);total.textChanged.connect(show);show()
     def save():
@@ -108,7 +168,7 @@ def registrar_pago(w,Formulario):
             if amount<=0:raise ValueError('Introduce el monto recibido.')
             mensaje = (
                 f"Pago recibido: {dinero(amount)}\n\n"
-                f"Interés vencido antes del pago: {dinero(saldo['interes'])}\n"
+                f"Interés pendiente antes del pago: {dinero(saldo['interes'])}\n"
                 f"Abono a interés: {dinero(interest)}\n"
                 f"Interés que queda pendiente: {dinero(saldo['interes']-interest)}\n\n"
                 f"Capital antes del pago: {dinero(saldo['capital'])}\n"
@@ -149,7 +209,13 @@ def ver_cuotas(w):
 def mostrar_plan(w,prestamo_id):
     filas,pagos=w.datos.detalle_cuotas(prestamo_id)
     if not filas:
-        QMessageBox.information(w,'Préstamo anterior','Este préstamo conserva su interés total original. No tiene cuotas mensuales acordadas; no se cambian sus condiciones automáticamente.');return
+        saldo = w.datos.saldo_pago(prestamo_id, date.today().isoformat())
+        QMessageBox.information(w, 'Interés total del préstamo',
+                                f"Interés total: {dinero(saldo['prestamo']['interes'])}\n"
+                                f"Interés pagado: {dinero(saldo['interes_pagado'])}\n"
+                                f"Interés pendiente: {dinero(saldo['interes'])}\n"
+                                f"Capital pendiente: {dinero(saldo['capital'])}")
+        return
     prestamo=next(p for p in w.datos.prestamos() if p['id']==prestamo_id)
     cantidad=prestamo['cuotas_previstas'];capital=prestamo['capital'];rows=[]
     for n,f,interes,pagado,estado in filas:
@@ -160,4 +226,3 @@ def mostrar_plan(w,prestamo_id):
         ['Cuota','Vencimiento','Interés mensual','Interés pagado','Capital sugerido','Total orientativo','Estado'],rows,
         'Capital prestado: '+dinero(capital)+' · Capital abonado: '+dinero(abonado)+' · Capital pendiente: '+dinero(prestamo['capital_pendiente'])+
         '\nEl capital sugerido divide el préstamo entre los meses elegidos, pero NO es obligatorio. El socio abona lo que pueda. Primero se cubre el interés vencido y luego el capital. Los pagos reales se consultan en «Ver pagos registrados».')
-

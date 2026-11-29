@@ -1,5 +1,6 @@
 """Interes mensual fijo, capital flexible y prioridad del interes vencido."""
 import calendar
+import json
 from datetime import date
 from ahorros_datos import Datos as DatosBase
 
@@ -16,6 +17,11 @@ def cuotas_vencidas(primera,hasta):
     return n+1 if mes(primera,n)<=hasta else n
 
 
+def interes_total_prestamo(capital):
+    # Redondear el 3 % del capital original al centavo más próximo.
+    return (capital * 3 + 50) // 100
+
+
 class Datos(DatosBase):
     def __init__(self,path=None):
         super().__init__(path)
@@ -25,6 +31,52 @@ class Datos(DatosBase):
             cuotas_previstas INTEGER NOT NULL CHECK(cuotas_previstas>0),
             interes_mensual INTEGER NOT NULL CHECK(interes_mensual>=0),
             primer_vencimiento TEXT NOT NULL, liquidado_fecha TEXT)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS correcciones_interes_prestamo (
+                prestamo_id TEXT PRIMARY KEY REFERENCES prestamos(id),
+                datos_anteriores TEXT NOT NULL,
+                interes_nuevo INTEGER NOT NULL CHECK(interes_nuevo>=0),
+                fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
+
+    def prestar_interes_unico(self, key, socio, fecha, capital, nota=''):
+        self.monto(capital, True)
+        self.prestar(key, socio, fecha, capital, interes_total_prestamo(capital), nota)
+
+    def _propuesta_interes_unico(self, db, identificador):
+        saldo = self._saldo(db, identificador, date.today().isoformat())
+        capital_original = saldo['prestamo']['capital']
+        interes_total = interes_total_prestamo(capital_original)
+        if saldo['capital'] == 0 and saldo['interes'] == 0:
+            raise ValueError('El préstamo ya está saldado.')
+        if saldo['interes_pagado'] > interes_total:
+            raise ValueError('El interés ya pagado supera el nuevo total. Revisa los pagos antes de corregir este préstamo.')
+        if saldo['plan'] is None and saldo['prestamo']['interes'] == interes_total:
+            raise ValueError('El préstamo ya tiene el 3 % como interés único.')
+        return {
+            'capital_original': capital_original,
+            'capital_pendiente': saldo['capital'],
+            'interes_anterior': saldo['prestamo']['interes'],
+            'plan_anterior': saldo['plan'],
+            'interes_pendiente_anterior': saldo['interes'],
+            'interes_pagado': saldo['interes_pagado'],
+            'interes_nuevo': interes_total,
+            'interes_pendiente_nuevo': interes_total - saldo['interes_pagado'],
+        }
+
+    def propuesta_interes_unico(self, identificador):
+        with self.conexion() as db:
+            return self._propuesta_interes_unico(db, identificador)
+
+    def corregir_interes_unico(self, identificador, propuesta_confirmada):
+        with self.conexion() as db:
+            db.execute('BEGIN IMMEDIATE')
+            propuesta = self._propuesta_interes_unico(db, identificador)
+            if propuesta != propuesta_confirmada:
+                raise ValueError('El saldo cambió. Vuelve a revisar el importe antes de confirmar.')
+            interes = propuesta['interes_nuevo']
+            db.execute('INSERT INTO correcciones_interes_prestamo(prestamo_id, datos_anteriores, interes_nuevo) VALUES (?,?,?)',
+                       (identificador, json.dumps(propuesta, ensure_ascii=False), interes))
+            db.execute('UPDATE prestamos SET interes=? WHERE id=?', (interes, identificador))
+            db.execute('DELETE FROM prestamos_mensuales WHERE prestamo_id=?', (identificador,))
 
     @staticmethod
     def _saldo(db,identificador,fecha):
@@ -73,13 +125,13 @@ class Datos(DatosBase):
             if last and fecha<last:raise ValueError('Registra el pago con fecha igual o posterior al ultimo pago de este prestamo.')
             saldo=self._saldo(db,prestamo,fecha)
             if destino=='interes':
-                if total>saldo['interes']:raise ValueError('El pago supera el interés vencido pendiente.')
+                if total>saldo['interes']:raise ValueError('El pago supera el interés pendiente.')
                 interest,cap=total,0
             elif destino=='capital':
                 if total>saldo['capital']:raise ValueError('El pago supera el capital pendiente.')
                 interest,cap=0,total
             else:
-                if total>saldo['capital']+saldo['interes']:raise ValueError('El pago supera el capital y el interes vencido pendientes. No se cobran intereses futuros.')
+                if total>saldo['capital']+saldo['interes']:raise ValueError('El pago supera el capital y el interés pendientes.')
                 interest=min(total,saldo['interes']);cap=total-interest
             if cap>saldo['capital']:raise ValueError('El pago supera el capital pendiente.')
             db.execute('INSERT INTO abonos(id,prestamo_id,fecha,capital,interes,nota) VALUES (?,?,?,?,?,?)',(key,prestamo,fecha,cap,interest,nota))

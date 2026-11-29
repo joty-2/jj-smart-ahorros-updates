@@ -183,7 +183,7 @@ class Ventana(QMainWindow):
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(self.home);self.tabs.addTab(scroll,'Inicio')
         self.socios_tab,self.socios_table=self.tabla(['Código','Socio','Teléfono','Ahorro acumulado','Acciones','Capital pendiente','Estado de cuenta'],'Socios',[('+ Agregar socio',self.nuevo_socio),('✎ Editar nombre',self.editar_socio),('🗑 Eliminar socio',self.eliminar_socio)])
         _,self.aportes_table=self.tabla(['Fecha','Socio','Tipo','Importe','Nota'],'Movimientos',[('Registrar aporte',self.aporte),('Exportar CSV',self.exportar)])
-        _,self.prestamos_table=self.tabla(['Referencia','Socio','Fecha','Capital entregado','Interés mensual','Capital pendiente','Interés vencido'],'Préstamos',[('Nuevo préstamo',self.prestamo),('Registrar pago',self.abono),('Ver cuotas y pagos',self.ver_cuotas)])
+        _,self.prestamos_table=self.tabla(['Referencia','Socio','Fecha','Capital entregado','Interés acordado','Capital pendiente','Interés pendiente'],'Préstamos',[('Nuevo préstamo',self.prestamo),('Registrar pago',self.abono),('Ver detalle y pagos',self.ver_cuotas),('Corregir interés',self.corregir_interes)])
         _,self.balance_table=self.tabla(['Concepto','Importe'],'Balance',[('Actualizar',self.refrescar),('Resumen anual',self.anual)])
         for table in (self.socios_table,self.aportes_table,self.prestamos_table,self.balance_table):
             table.verticalHeader().hide();table.verticalHeader().setDefaultSectionSize(42);table.setShowGrid(False)
@@ -211,6 +211,10 @@ class Ventana(QMainWindow):
             event.accept()
         else:
             event.ignore()
+
+    def corregir_interes(self):
+        from prestamos_interfaz import corregir_interes
+        corregir_interes(self, Formulario)
 
     def ver_cuotas(self):
         from prestamos_interfaz import ver_cuotas
@@ -243,8 +247,8 @@ class Ventana(QMainWindow):
             for i,s in enumerate(socs):
                 b=QPushButton('📄 Estado');b.setCursor(Qt.PointingHandCursor);b.setStyleSheet('padding:4px 8px;font-size:12px;');b.clicked.connect(lambda checked=False,sid=s['id']:imprimir_estado_cuenta_socio(self,self.datos,sid));self.socios_table.setCellWidget(i,6,b)
             self.llenar(self.aportes_table,[(m['fecha'],m['nombre'],m['tipo'],dinero(m['importe']),m['nota']) for m in self.datos.movimientos()])
-            self.llenar(self.prestamos_table,[(p['id'][:8],p['nombre'],p['fecha'],dinero(p['capital']),(dinero(p['interes_mensual']) if p['plan_mensual'] else 'Total anterior: '+dinero(p['interes'])),dinero(p['capital_pendiente']),dinero(p['interes_pendiente'])) for p in self.datos.prestamos()])
-            rows=[('Aportes acumulados',r['aportes']),('Dinero en caja',r['caja']),('Capital por cobrar',r['capital_pendiente']),('Interes cobrado',r['interes_cobrado']),('Interés vencido pendiente',r['interes_pendiente']),('Caja + capital por cobrar',r['caja']+r['capital_pendiente'])]
+            self.llenar(self.prestamos_table,[(p['id'][:8],p['nombre'],p['fecha'],dinero(p['capital']),(dinero(p['interes_mensual']) + ' al mes' if p['plan_mensual'] else dinero(p['interes'])),dinero(p['capital_pendiente']),dinero(p['interes_pendiente'])) for p in self.datos.prestamos()])
+            rows=[('Aportes acumulados',r['aportes']),('Dinero en caja',r['caja']),('Capital por cobrar',r['capital_pendiente']),('Interes cobrado',r['interes_cobrado']),('Interés pendiente',r['interes_pendiente']),('Caja + capital por cobrar',r['caja']+r['capital_pendiente'])]
             self.llenar(self.balance_table,[(k,dinero(v)) for k,v in rows]);self.statusBar().showMessage(f'Datos locales guardados · Versión {__import__("actualizaciones_ahorros").VERSION}')
         except Exception as e:QMessageBox.warning(self,'Datos',str(e))
     def _sel_soc(self):
