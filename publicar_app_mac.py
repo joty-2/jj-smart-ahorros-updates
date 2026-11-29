@@ -7,12 +7,25 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 from pathlib import Path
+from urllib.parse import quote
 
-from PySide6.QtCore import QProcess, QProcessEnvironment
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QInputDialog, QLabel, QMessageBox, QPlainTextEdit, QVBoxLayout,
+    QDialog, QDialogButtonBox, QHeaderView, QInputDialog, QLabel, QMessageBox,
+    QPlainTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
+
+REPO_PUBLICACIONES = 'joty-2/jj-smart-ahorros-updates'
+
+
+def versiones_con_paquetes(paginas):
+    return [
+        (version, [archivo for archivo in version.get('assets', [])
+                   if archivo['name'].lower().endswith('.zip') and archivo.get('state') == 'uploaded'])
+        for pagina in paginas for version in pagina
+        if not version.get('draft')
+    ]
 
 
 def rutas_publicador_mac():
@@ -41,6 +54,7 @@ class PublicarMejoraMac(QDialog):
         self.notas_publicas = ''
         self.borrador = None
         self.parche_aprobado = ''
+        self.catalogo = bytearray()
         self.lector = codecs.getincrementaldecoder('utf-8')(errors='replace')
 
         layout = QVBoxLayout(self)
@@ -61,12 +75,14 @@ class PublicarMejoraMac(QDialog):
         self.generar = botones.addButton('Generar', QDialogButtonBox.ActionRole)
         self.revisar = botones.addButton('Ver cambios', QDialogButtonBox.ActionRole)
         self.publicar = botones.addButton('Publicar', QDialogButtonBox.ActionRole)
+        self.publicaciones = botones.addButton('Publicaciones', QDialogButtonBox.ActionRole)
         self.cerrar = botones.button(QDialogButtonBox.Close)
         self.cerrar.setText('Cerrar')
         self.conectar.clicked.connect(self.conectar_codex)
         self.generar.clicked.connect(self.iniciar)
         self.revisar.clicked.connect(self.ver_cambios)
         self.publicar.clicked.connect(self.confirmar_publicacion)
+        self.publicaciones.clicked.connect(self.consultar_publicaciones)
         botones.rejected.connect(self.reject)
         layout.addWidget(botones)
 
@@ -134,6 +150,7 @@ class PublicarMejoraMac(QDialog):
         self.conectar.setEnabled(not ocupado)
         self.revisar.setEnabled(not ocupado and bool(self.parche_aprobado))
         self.publicar.setEnabled(not ocupado and bool(self.parche_aprobado))
+        self.publicaciones.setEnabled(not ocupado)
         self.cerrar.setEnabled(not ocupado)
         self.notas.setReadOnly(ocupado)
 
@@ -141,10 +158,16 @@ class PublicarMejoraMac(QDialog):
         self.fase = fase
         self.lector.reset()
         self.status.setText(estado)
+        canales = QProcess.SeparateChannels if fase == 'publicaciones' else QProcess.MergedChannels
+        self.proceso.setProcessChannelMode(canales)
         self.proceso.start(str(programa), argumentos)
 
     def leer_registro(self, final=False):
-        salida = self.lector.decode(bytes(self.proceso.readAllStandardOutput()), final=final)
+        datos = bytes(self.proceso.readAllStandardOutput())
+        if self.fase == 'publicaciones':
+            self.catalogo.extend(datos)
+            return
+        salida = self.lector.decode(datos, final=final)
         if salida:
             self.registro.moveCursor(QTextCursor.End)
             self.registro.insertPlainText(salida)
@@ -160,7 +183,18 @@ class PublicarMejoraMac(QDialog):
         fase = self.fase
         self.fase = ''
         if codigo or salida != QProcess.NormalExit:
+            if fase == 'publicaciones':
+                detalle = bytes(self.proceso.readAllStandardError()).decode('utf-8', errors='replace').strip()
+                self.registro.appendPlainText(detalle or 'No se pudieron consultar las publicaciones.')
             self.status.setText('La operación se detuvo. Revisa el registro para ver el motivo.')
+        elif fase == 'publicaciones':
+            try:
+                versiones = versiones_con_paquetes(json.loads(self.catalogo))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                self.status.setText('GitHub devolvió una lista de publicaciones que no se pudo leer.')
+            else:
+                self.status.setText('Publicaciones consultadas. Los paquetes están en GitHub.')
+                self.mostrar_publicaciones(versiones)
         elif fase == 'instalar':
             if shutil.which('codex', path=self.ruta_programas):
                 self.conectar_codex()
@@ -200,6 +234,60 @@ class PublicarMejoraMac(QDialog):
             self.status.setText(f'Versión {self.version} publicada en Producción para Mac y Windows.')
             self.parche_aprobado = ''
         self.ocupado(False)
+
+    def consultar_publicaciones(self):
+        gh = shutil.which('gh', path=self.ruta_programas)
+        if not gh:
+            self.status.setText('No se encontró GitHub CLI (gh) en esta Mac.')
+            return
+        self.catalogo.clear()
+        self.ocupado(True)
+        self.ejecutar(
+            'publicaciones', gh,
+            ['api', f'repos/{REPO_PUBLICACIONES}/releases?per_page=100', '--paginate', '--slurp'],
+            'Consultando las publicaciones guardadas en GitHub…',
+        )
+
+    def mostrar_publicaciones(self, versiones):
+        dialogo = QDialog(self)
+        dialogo.setWindowTitle('Publicaciones guardadas en GitHub')
+        dialogo.resize(720, 470)
+        layout = QVBoxLayout(dialogo)
+        arbol = QTreeWidget()
+        arbol.setHeaderLabels(['Versión o paquete', 'Canal', 'Tamaño', 'Fecha'])
+        arbol.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        for version, compilados in versiones:
+            etiqueta = version['tag_name']
+            canal = 'Piloto' if version.get('prerelease') else 'Producción'
+            fecha = (version.get('published_at') or '')[:10]
+            fila = QTreeWidgetItem(arbol, [etiqueta, canal, '', fecha])
+            fila.setData(0, Qt.ItemDataRole.UserRole, etiqueta)
+            for paquete in compilados:
+                tamano = f"{paquete['size'] / 1_000_000:,.2f} MB"
+                QTreeWidgetItem(fila, [paquete['name'], '', tamano, ''])
+        layout.addWidget(arbol)
+        if arbol.topLevelItemCount():
+            primera = arbol.topLevelItem(0)
+            primera.setExpanded(True)
+            arbol.setCurrentItem(primera)
+        else:
+            layout.addWidget(QLabel('Todavía no hay publicaciones disponibles.'))
+        botones = QDialogButtonBox(QDialogButtonBox.Close)
+        botones.button(QDialogButtonBox.Close).setText('Cerrar')
+        abrir = botones.addButton('Abrir publicación en GitHub', QDialogButtonBox.ActionRole)
+        abrir.setEnabled(bool(arbol.topLevelItemCount()))
+
+        def abrir_publicacion():
+            fila = arbol.currentItem()
+            if fila is not None:
+                etiqueta = (fila.parent() or fila).data(0, Qt.ItemDataRole.UserRole)
+                url = f'https://github.com/{REPO_PUBLICACIONES}/releases/tag/{quote(etiqueta, safe="")}'
+                QDesktopServices.openUrl(QUrl(url))
+
+        abrir.clicked.connect(abrir_publicacion)
+        botones.rejected.connect(dialogo.reject)
+        layout.addWidget(botones)
+        dialogo.exec()
 
     def datos_borrador(self):
         return json.loads((Path(self.borrador.name) / 'borrador.json').read_text(encoding='utf-8'))
