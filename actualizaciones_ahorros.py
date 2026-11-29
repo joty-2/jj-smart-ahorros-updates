@@ -13,7 +13,7 @@ from ahorros_datos import ruta_datos
 from updater_independiente import canon, clave_plataforma, entorno_relanzamiento, seleccionar_paquete
 
 APP = 'JJ_SMART_AHORROS'
-VERSION = '1.2.15'
+VERSION = '1.2.16'
 URL_GITHUB_DEFAULT = 'https://github.com/joty-2/jj-smart-ahorros-updates/releases/latest/download/'
 CANALES_ORDEN = {'interno': 0, 'piloto': 1, 'produccion': 2}
 
@@ -353,3 +353,4 @@ def verificar_notificacion_inicio(ventana):
     QTimer.singleShot(2500, _comprobar_silencioso)
     t = QTimer(ventana); t.setInterval(30 * 60 * 1000); t.timeout.connect(_comprobar_silencioso); t.start()
     ventana._timer_actualizaciones = t
+

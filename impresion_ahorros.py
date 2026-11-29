@@ -86,6 +86,30 @@ def _pegar_auto():
         cg.CGEventPost(0, ev)
         time.sleep(0.04)
 
+def _abrir_pdf_en_ahorros(parent, ruta):
+    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtPdfWidgets import QPdfView
+
+    dialogo = QDialog(parent)
+    dialogo.setWindowTitle(f'PDF · {ruta.name}')
+    dialogo.resize(750, 720)
+    documento = QPdfDocument(dialogo)
+    documento.load(str(ruta))
+    if documento.status() != QPdfDocument.Status.Ready:
+        raise OSError('No se pudo leer el PDF guardado.')
+
+    visor = QPdfView(dialogo)
+    visor.setDocument(documento)
+    visor.setPageMode(QPdfView.PageMode.MultiPage)
+    visor.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+    cerrar = QPushButton('Cerrar', dialogo)
+    cerrar.clicked.connect(dialogo.accept)
+    disposicion = QVBoxLayout(dialogo)
+    disposicion.addWidget(visor, 1)
+    disposicion.addWidget(cerrar, 0, Qt.AlignRight)
+    dialogo.exec()
+
+
 def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf, html, ancho=450, alto=490, telefono="", pdf_guardado=None):
     dlg = QDialog(parent); dlg.setWindowTitle(titulo); dlg.resize(ancho, alto)
     layout = QVBoxLayout(dlg); visor = QTextBrowser(); visor.setHtml(html)
@@ -104,8 +128,7 @@ def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf
     def _pdf():
         try:
             ruta = pdf_guardado or _crear_pdf_nativo(nombre_archivo, titulo_doc, lineas_pdf)
-            if sys.platform.startswith('win'): os.startfile(str(ruta))
-            else: QDesktopServices.openUrl(QUrl.fromLocalFile(str(ruta)))
+            _abrir_pdf_en_ahorros(dlg, ruta)
         except Exception as e:
             QMessageBox.warning(dlg, 'Error al abrir PDF', str(e))
     def _wa():
@@ -136,15 +159,18 @@ def imprimir_recibo_aporte(parent, datos, socio_id, fecha, importe_centavos, not
     nombre = f"Recibo_SOC-{s['id']:05d}"
     titulo_doc = "COMPROBANTE INDIVIDUAL DE AHORRO"
     pdf_guardado = None
-    if guardar_pdf and op_id:
-        carpeta = datos.path.parent / 'Recibos_PDF'
+    carpeta = datos.path.parent / 'Recibos_PDF'
+    ruta_recibo = carpeta / f'{nombre}_{op_id}.pdf' if op_id else None
+    if ruta_recibo and ruta_recibo.is_file():
+        pdf_guardado = ruta_recibo
+    elif guardar_pdf and ruta_recibo:
         try:
             carpeta.mkdir(mode=0o700, parents=True, exist_ok=True)
             with TemporaryDirectory(dir=carpeta) as temporal:
                 generado = _crear_pdf_nativo(nombre, titulo_doc, lineas, Path(temporal) / 'recibo.pdf')
                 if os.name != 'nt':
                     generado.chmod(0o600)
-                pdf_guardado = generado.replace(carpeta / f'{nombre}_{op_id}.pdf')
+                pdf_guardado = generado.replace(ruta_recibo)
         except OSError as error:
             QMessageBox.warning(parent, 'Ahorro guardado', f'El aporte quedó registrado. No se pudo guardar el PDF: {error}')
     _mostrar_vista_previa(parent, f"Recibo - {s['nombre']}", nombre, titulo_doc, lineas, html,
@@ -175,3 +201,4 @@ def imprimir_recibo_prestamo(parent, datos, prestamo_id, fecha, interes_centavos
     lineas = [(f"Emitido: {ahora}", False), (f"Código: SOC-{s['id']:05d}", True), (f"Socio: {s['nombre']}", True), (f"Teléfono: {s['telefono'] or 'N/D'}", False), (f"Préstamo Ref: {str(prestamo_id)[:8].upper()}", False), (f"Fecha del Pago: {fecha}", False), (f"Modalidad: {tipo_txt}", True), (f"Nota: {nota or 'Pago de préstamo'}", False), ("--------------------------------------------------", False), (f"MONTO PAGADO: {dinero(tot_pag)}", True), (f"Abono a Interés: {dinero(interes_centavos)}  |  Abono a Capital: {dinero(capital_centavos)}", False), (f"CAPITAL RESTANTE: {dinero(cap_restante)}  |  INT. PEND.: {dinero(int_restante)}", True)]
     html = f"<div style='font-family:Helvetica,Arial;padding:10px;color:#111;font-size:11px;'><h3 style='margin:0;color:#00363d;font-size:14px;'>JJ SMART AHORROS</h3><p style='margin:2px 0 6px;font-size:10px;color:#555;'>Recibo de Pago de Préstamo · {ahora}</p><hr><table style='width:100%;font-size:11px;'><tr><td><b>Código:</b></td><td>SOC-{s['id']:05d}</td></tr><tr><td><b>Socio:</b></td><td>{s['nombre']}</td></tr><tr><td><b>Tel:</b></td><td>{s['telefono'] or 'N/D'}</td></tr><tr><td><b>Préstamo:</b></td><td>{str(prestamo_id)[:8].upper()}</td></tr><tr><td><b>Fecha:</b></td><td>{fecha}</td></tr><tr><td><b>Modalidad:</b></td><td><b>{tipo_txt}</b></td></tr><tr><td><b>Nota:</b></td><td>{nota or 'Pago de préstamo'}</td></tr></table><hr><table style='width:100%;font-size:11px;background:#f4f8fa;'><tr><td style='padding:4px;'><b>Total Pagado:</b></td><td style='text-align:right;padding:4px;'><b>{dinero(tot_pag)}</b></td></tr><tr><td style='padding:4px;'><b>A Interés:</b></td><td style='text-align:right;padding:4px;'>{dinero(interes_centavos)}</td></tr><tr><td style='padding:4px;'><b>A Capital:</b></td><td style='text-align:right;padding:4px;'>{dinero(capital_centavos)}</td></tr><tr><td style='padding:4px;'><b>Capital Restante:</b></td><td style='text-align:right;padding:4px;'><b>{dinero(cap_restante)}</b></td></tr><tr><td style='padding:4px;'><b>Interés Pendiente:</b></td><td style='text-align:right;padding:4px;'>{dinero(int_restante)}</td></tr></table><div style='margin-top:16px;padding-top:8px;border-top:1px dashed #ccc;text-align:center;font-family:Georgia,'Palatino Linotype','Times New Roman',serif;font-style:italic;color:rgba(0,54,61,0.65);font-size:11.5px;font-weight:600;letter-spacing:1.4px;'>JJSMART AHORRO CREADO POR JOSE JOSE BAUTISTA</div></div>"
     _mostrar_vista_previa(parent, f"Recibo Préstamo - {s['nombre']}", f"Recibo_Prestamo_SOC-{s['id']:05d}", "COMPROBANTE DE PAGO DE PRÉSTAMO", lineas, html, ancho=430, alto=490, telefono=s["telefono"])
+
