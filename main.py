@@ -178,7 +178,13 @@ class Ventana(QMainWindow):
         self.recientes=QTableWidget(0,4);self.recientes.setHorizontalHeaderLabels(['Fecha','Socio','Movimiento','Importe']);self.recientes.setEditTriggers(QAbstractItemView.NoEditTriggers);self.recientes.setAlternatingRowColors(True)
         self.recientes.setSelectionBehavior(QAbstractItemView.SelectRows);self.recientes.verticalHeader().hide();self.recientes.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents);self.recientes.horizontalHeader().setSectionResizeMode(1,QHeaderView.Stretch);self.recientes.horizontalHeader().setStretchLastSection(True);self.recientes.setMinimumHeight(190);self.recientes.setMaximumHeight(265);self.recientes.verticalHeader().setDefaultSectionSize(38);box.addWidget(self.recientes)
         self.empty_state=QLabel('Todavía no hay movimientos. Agrega un socio y registra su primer aporte.');self.empty_state.setObjectName('subtitle');self.empty_state.setWordWrap(True);box.addWidget(self.empty_state)
-        utilities=QHBoxLayout();self.add_button(utilities,'💵 Cuadre del Día',lambda:cuadre_diario.abrir_cuadre_diario(self,self.datos)).setObjectName('primary');self.add_button(utilities,'Resumen anual',self.anual).setObjectName('secondary');self.add_button(utilities,'Crear respaldo',self.respaldo).setObjectName('secondary');self.add_button(utilities,'🔄 Actualizaciones',self.abrir_actualizaciones).setObjectName('secondary');btn_cp=self.add_button(utilities,'🔐 Control Propietario',self.abrir_control_propietario);btn_cp.setObjectName('secondary');btn_cp.setVisible(__import__('actualizaciones_ahorros').es_entorno_desarrollador());utilities.addStretch();box.addLayout(utilities)
+        utilities=QHBoxLayout();self.add_button(utilities,'💵 Cuadre del Día',lambda:cuadre_diario.abrir_cuadre_diario(self,self.datos)).setObjectName('primary');self.add_button(utilities,'Resumen anual',self.anual).setObjectName('secondary');self.add_button(utilities,'Crear respaldo',self.respaldo).setObjectName('secondary');self.add_button(utilities,'🔄 Actualizaciones',self.abrir_actualizaciones).setObjectName('secondary');utilities.addStretch()
+        from publicar_app_mac import puede_publicar_desde_mac
+        if puede_publicar_desde_mac():
+            self.add_button(utilities, 'Publicar mejora', self.publicar_mejora_mac).setObjectName('secondary')
+        elif sys.platform != 'darwin' and __import__('actualizaciones_ahorros').es_entorno_desarrollador():
+            self.add_button(utilities, '🔐 Control Propietario', self.abrir_control_propietario).setObjectName('secondary')
+        box.addLayout(utilities)
         note=QLabel('Una acción = RD$100 · Aportes semanales variables · El reparto anual se definirá con las reglas del grupo.');note.setObjectName('subtitle');note.setWordWrap(True);box.addWidget(note);box.addStretch()
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(self.home);self.tabs.addTab(scroll,'Inicio')
         self.socios_tab,self.socios_table=self.tabla(['Código','Socio','Teléfono','Ahorro acumulado','Acciones','Capital pendiente','Estado de cuenta'],'Socios',[('+ Agregar socio',self.nuevo_socio),('✎ Editar nombre',self.editar_socio),('🗑 Eliminar socio',self.eliminar_socio)])
@@ -200,6 +206,13 @@ class Ventana(QMainWindow):
     def abrir_actualizaciones(self):
         from actualizaciones_ahorros import Actualizaciones
         Actualizaciones(self).exec()
+
+    def publicar_mejora_mac(self):
+        from publicar_app_mac import PublicarMejoraMac, puede_publicar_desde_mac
+        if puede_publicar_desde_mac():
+            PublicarMejoraMac(self).exec()
+        else:
+            QMessageBox.warning(self, 'Publicar mejora', 'No se encontró la carpeta del publicador o la clave local.')
 
     def abrir_control_propietario(self):
         from panel_propietario import verificar_acceso_propietario, PanelPropietario

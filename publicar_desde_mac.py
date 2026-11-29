@@ -109,9 +109,12 @@ def main():
     parser.add_argument('--notas', required=True, help='Mejoras que verán los usuarios.')
     parser.add_argument('--piloto', action='store_true', help='Publica como versión preliminar.')
     parser.add_argument('--solo-preparar', action='store_true', help='Compila y firma antes de publicar.')
+    parser.add_argument('--version-esperada', help='Confirma la versión mostrada antes de publicar.')
     args = parser.parse_args()
 
     version = version_fuente()
+    if args.version_esperada is not None and args.version_esperada != version:
+        raise ValueError(f'El código cambió a v{version} después de la confirmación.')
     etiqueta = f'v{version}'
     canal = 'piloto' if args.piloto else 'produccion'
     carpeta = 'PILOTO' if args.piloto else 'ESTABLE'
