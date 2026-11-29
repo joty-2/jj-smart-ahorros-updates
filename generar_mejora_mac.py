@@ -12,6 +12,7 @@ import sys
 RAIZ = Path(__file__).resolve().parent
 VERSION_ARCHIVO = 'actualizaciones_ahorros.py'
 VERSION = re.compile(r"(?m)^VERSION = '([0-9]+)\.([0-9]+)\.([0-9]+)'$")
+SOLICITUD_PREPARADA = re.compile(r'preparar la versión ([0-9]+\.[0-9]+\.[0-9]+) para publicar\.?', re.IGNORECASE)
 PROTEGIDOS = {
     VERSION_ARCHIVO, 'assets/actualizaciones.pub', 'publicar_desde_mac.py',
     'publicar_app_mac.py', 'generar_mejora_mac.py', 'updater_independiente.py',
@@ -85,8 +86,53 @@ def cambios_permitidos(borrador):
     return archivos
 
 
+def guardar_borrador(carpeta, parche, *, base, version, archivos, commit=None):
+    datos = {
+        'base': base, 'version': version, 'archivos': archivos,
+        'sha256': hashlib.sha256(parche).hexdigest(),
+    }
+    if commit:
+        datos['commit'] = commit
+    (carpeta / 'cambios.patch').write_bytes(parche)
+    (carpeta / 'borrador.json').write_text(json.dumps(datos), encoding='utf-8')
+    print(f'Borrador v{version} preparado. Revisa los cambios antes de publicar.', flush=True)
+
+
+def preparar_version_existente(repo, carpeta, commit, version):
+    texto = (repo / VERSION_ARCHIVO).read_text(encoding='utf-8')
+    actual = VERSION.search(texto)
+    if actual is None or '.'.join(actual.groups()) != version:
+        raise ValueError(f'La versión {version} no es la versión preparada en el repositorio.')
+    publicada = subprocess.run(
+        ['gh', 'api', 'repos/joty-2/jj-smart-ahorros-updates/releases/latest', '--jq', '.tag_name'],
+        cwd=repo, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', publicada):
+        raise ValueError('No se pudo identificar la última versión de Producción.')
+    if tuple(map(int, version.split('.'))) <= tuple(map(int, publicada[1:].split('.'))):
+        raise ValueError(f'La última versión de Producción es {publicada}. Solo se publican versiones posteriores.')
+
+    referencia = f'refs/tags/{publicada}^{{commit}}'
+    try:
+        base = git(repo, 'rev-parse', '--verify', referencia).decode().strip()
+    except subprocess.CalledProcessError:
+        git(repo, 'fetch', 'origin', 'tag', publicada)
+        base = git(repo, 'rev-parse', '--verify', referencia).decode().strip()
+    git(repo, 'merge-base', '--is-ancestor', base, commit)
+    parche = git(repo, 'diff', '--binary', '--no-ext-diff', '--no-textconv', base, commit)
+    if not parche:
+        raise ValueError('La versión preparada no contiene cambios nuevos.')
+    nombres = git(repo, 'diff', '--name-only', '-z', base, commit)
+    archivos = [os.fsdecode(nombre) for nombre in nombres.split(b'\0') if nombre]
+    guardar_borrador(carpeta, parche, base=base, version=version, archivos=archivos, commit=commit)
+
+
 def generar(repo, carpeta, codex, solicitud):
     base = main_limpia(repo)
+    preparada = SOLICITUD_PREPARADA.fullmatch(solicitud)
+    if preparada:
+        preparar_version_existente(repo, carpeta, base, preparada.group(1))
+        return
     borrador = carpeta / 'fuente'
     git(repo, 'clone', '--quiet', '--no-local', '--no-tags', '--single-branch', '.', str(borrador))
     git(borrador, 'remote', 'remove', 'origin')
@@ -105,12 +151,7 @@ def generar(repo, carpeta, codex, solicitud):
     fuente.write_text(VERSION.sub(f"VERSION = '{version}'", texto, count=1), encoding='utf-8')
     git(borrador, 'add', '--', VERSION_ARCHIVO)
     parche_bytes = git(borrador, 'diff', '--cached', '--binary', '--no-ext-diff', '--no-textconv')
-    (carpeta / 'cambios.patch').write_bytes(parche_bytes)
-    (carpeta / 'borrador.json').write_text(json.dumps({
-        'base': base, 'version': version, 'archivos': archivos,
-        'sha256': hashlib.sha256(parche_bytes).hexdigest(),
-    }), encoding='utf-8')
-    print(f'Borrador v{version} preparado. Revisa los cambios antes de publicar.', flush=True)
+    guardar_borrador(carpeta, parche_bytes, base=base, version=version, archivos=archivos)
 
 
 def integrar(repo, carpeta, hash_aprobado):
