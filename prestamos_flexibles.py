@@ -1,4 +1,4 @@
-"""Interes mensual fijo, capital flexible y prioridad del interes vencido."""
+"""Interés de préstamos, abonos y compatibilidad con planes mensuales anteriores."""
 import calendar
 import json
 from datetime import date
@@ -17,9 +17,15 @@ def cuotas_vencidas(primera,hasta):
     return n+1 if mes(primera,n)<=hasta else n
 
 
-def interes_total_prestamo(capital):
-    # Redondear el 3 % del capital original al centavo más próximo.
-    return (capital * 3 + 50) // 100
+TASA_PRESTAMO_INICIAL = 300
+
+
+def interes_total_prestamo(capital, tasa):
+    # La tasa usa centésimas de punto porcentual. Redondear al centavo más próximo.
+    DatosBase.monto(tasa)
+    interes = (capital * tasa + 5000) // 10000
+    DatosBase.monto(interes)
+    return interes
 
 
 class Datos(DatosBase):
@@ -31,27 +37,46 @@ class Datos(DatosBase):
             cuotas_previstas INTEGER NOT NULL CHECK(cuotas_previstas>0),
             interes_mensual INTEGER NOT NULL CHECK(interes_mensual>=0),
             primer_vencimiento TEXT NOT NULL, liquidado_fecha TEXT)''')
-            db.execute('''CREATE TABLE IF NOT EXISTS correcciones_interes_prestamo (
-                prestamo_id TEXT PRIMARY KEY REFERENCES prestamos(id),
+            db.execute('''CREATE TABLE IF NOT EXISTS configuracion_prestamos (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                tasa INTEGER NOT NULL CHECK(tasa>=0))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS historial_ediciones_interes (
+                id INTEGER PRIMARY KEY,
+                prestamo_id TEXT NOT NULL REFERENCES prestamos(id),
                 datos_anteriores TEXT NOT NULL,
                 interes_nuevo INTEGER NOT NULL CHECK(interes_nuevo>=0),
                 fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
 
-    def prestar_interes_unico(self, key, socio, fecha, capital, nota=''):
-        self.monto(capital, True)
-        self.prestar(key, socio, fecha, capital, interes_total_prestamo(capital), nota)
+    def tasa_prestamo(self):
+        with self.conexion() as db:
+            fila = db.execute('SELECT tasa FROM configuracion_prestamos WHERE id=1').fetchone()
+        return fila['tasa'] if fila else TASA_PRESTAMO_INICIAL
 
-    def _propuesta_interes_unico(self, db, identificador):
+    def guardar_tasa_prestamo(self, tasa):
+        self.monto(tasa)
+        with self.conexion() as db:
+            db.execute('''INSERT INTO configuracion_prestamos(id, tasa) VALUES (1, ?)
+                          ON CONFLICT(id) DO UPDATE SET tasa=excluded.tasa''', (tasa,))
+
+    def prestar_interes_unico(self, key, socio, fecha, capital, nota='', *, tasa=None):
+        self.monto(capital, True)
+        if tasa is None:
+            tasa = self.tasa_prestamo()
+        self.prestar(key, socio, fecha, capital, interes_total_prestamo(capital, tasa), nota)
+
+    def _propuesta_interes_unico(self, db, identificador, tasa):
         saldo = self._saldo(db, identificador, date.today().isoformat())
         capital_original = saldo['prestamo']['capital']
-        interes_total = interes_total_prestamo(capital_original)
+        interes_total = interes_total_prestamo(capital_original, tasa)
         if saldo['capital'] == 0 and saldo['interes'] == 0:
             raise ValueError('El préstamo ya está saldado.')
         if saldo['interes_pagado'] > interes_total:
             raise ValueError('El interés ya pagado supera el nuevo total. Revisa los pagos antes de corregir este préstamo.')
         if saldo['plan'] is None and saldo['prestamo']['interes'] == interes_total:
-            raise ValueError('El préstamo ya tiene el 3 % como interés único.')
+            raise ValueError('El préstamo ya tiene ese importe como interés único. Cambia la tasa para editarlo.')
         return {
+            'prestamo_id': identificador,
+            'tasa': tasa,
             'capital_original': capital_original,
             'capital_pendiente': saldo['capital'],
             'interes_anterior': saldo['prestamo']['interes'],
@@ -62,18 +87,18 @@ class Datos(DatosBase):
             'interes_pendiente_nuevo': interes_total - saldo['interes_pagado'],
         }
 
-    def propuesta_interes_unico(self, identificador):
+    def propuesta_interes_unico(self, identificador, tasa):
         with self.conexion() as db:
-            return self._propuesta_interes_unico(db, identificador)
+            return self._propuesta_interes_unico(db, identificador, tasa)
 
     def corregir_interes_unico(self, identificador, propuesta_confirmada):
         with self.conexion() as db:
             db.execute('BEGIN IMMEDIATE')
-            propuesta = self._propuesta_interes_unico(db, identificador)
+            propuesta = self._propuesta_interes_unico(db, identificador, propuesta_confirmada['tasa'])
             if propuesta != propuesta_confirmada:
                 raise ValueError('El saldo cambió. Vuelve a revisar el importe antes de confirmar.')
             interes = propuesta['interes_nuevo']
-            db.execute('INSERT INTO correcciones_interes_prestamo(prestamo_id, datos_anteriores, interes_nuevo) VALUES (?,?,?)',
+            db.execute('INSERT INTO historial_ediciones_interes(prestamo_id, datos_anteriores, interes_nuevo) VALUES (?,?,?)',
                        (identificador, json.dumps(propuesta, ensure_ascii=False), interes))
             db.execute('UPDATE prestamos SET interes=? WHERE id=?', (interes, identificador))
             db.execute('DELETE FROM prestamos_mensuales WHERE prestamo_id=?', (identificador,))

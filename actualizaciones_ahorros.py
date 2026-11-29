@@ -13,7 +13,7 @@ from ahorros_datos import ruta_datos
 from updater_independiente import canon, clave_plataforma, entorno_relanzamiento, seleccionar_paquete
 
 APP = 'JJ_SMART_AHORROS'
-VERSION = '1.2.19'
+VERSION = '1.2.20'
 URL_GITHUB_DEFAULT = 'https://github.com/joty-2/jj-smart-ahorros-updates/releases/latest/download/'
 CANALES_ORDEN = {'interno': 0, 'piloto': 1, 'produccion': 2}
 

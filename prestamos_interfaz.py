@@ -17,14 +17,40 @@ def tabla(parent,title,headers,rows,note=''):
     parent.llenar(t,rows);b=QPushButton('Cerrar');b.clicked.connect(d.accept);layout.addWidget(b);d.exec()
 
 
-def _capital_e_interes(texto):
+def _texto_tasa(tasa):
+    entero, decimales = divmod(tasa, 100)
+    return f'{entero}.{decimales:02d}'.rstrip('0').rstrip('.')
+
+
+def _leer_tasa(texto):
+    try:
+        return centavos(texto)
+    except ValueError as error:
+        raise ValueError('Escribe un porcentaje válido con hasta dos decimales, como 3 o 2.50.') from error
+
+
+def editar_tasa_prestamos(w, Formulario):
+    d = Formulario('Tasa de interés de la cooperativa', w)
+    tasa = d.texto('Tasa predeterminada (%):', _texto_tasa(w.datos.tasa_prestamo()))
+    d.info.setText('Esta tasa se propone al abrir un préstamo nuevo. Puedes ajustarla en cada préstamo.')
+    d.buttons.button(QDialogButtonBox.Save).setText('Guardar tasa')
+
+    def guardar():
+        d.registrar(lambda: w.datos.guardar_tasa_prestamo(_leer_tasa(tasa.text())),
+                    'Tasa predeterminada guardada.', w)
+
+    d.buttons.accepted.connect(guardar)
+    d.exec()
+
+
+def _capital_e_interes(texto, tasa):
     texto = texto.strip()
     if re.fullmatch(r'[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?', texto):
         texto = texto.replace(',', '')
     capital = centavos(texto)
     if capital <= 0:
         raise ValueError('Escribe el capital del préstamo.')
-    return capital, interes_total_prestamo(capital)
+    return capital, interes_total_prestamo(capital, tasa)
 
 
 def crear_prestamo(w, Formulario):
@@ -35,15 +61,16 @@ def crear_prestamo(w, Formulario):
     socio = d.socio(w.datos)
     fecha = d.fecha()
     capital = d.texto('Capital a entregar RD$:')
+    tasa = d.texto('Tasa de interés único (%):', _texto_tasa(w.datos.tasa_prestamo()))
     interes = QLabel('—')
-    d.form.addRow('Interés único (3 % del capital):', interes)
+    d.form.addRow('Interés único del préstamo:', interes)
     nota = d.texto('Acuerdo / nota:')
     key = str(uuid4())
     d.info.setText('Puedes registrar abonos parciales a capital o interés por separado.')
 
-    def mostrar_interes(texto):
+    def mostrar_interes():
         try:
-            _, monto = _capital_e_interes(texto)
+            _, monto = _capital_e_interes(capital.text(), _leer_tasa(tasa.text()))
         except ValueError:
             interes.setText('—')
         else:
@@ -51,13 +78,14 @@ def crear_prestamo(w, Formulario):
 
     def guardar():
         try:
-            capital_centavos, interes_centavos = _capital_e_interes(capital.text())
+            porcentaje = _leer_tasa(tasa.text())
+            capital_centavos, interes_centavos = _capital_e_interes(capital.text(), porcentaje)
             socio_id = socio.currentData()
             fecha_iso = fecha.date().toString('yyyy-MM-dd')
             nota_texto = nota.text()
             mensaje = (
                 f"Socio: {socio.currentText()}\nCapital: {dinero(capital_centavos)}\n"
-                f"Interés único (3 %): {dinero(interes_centavos)}\n"
+                f"Interés único ({_texto_tasa(porcentaje)} %): {dinero(interes_centavos)}\n"
                 f"Total inicial: {dinero(capital_centavos + interes_centavos)}\n\n"
                 "¿Registrar el desembolso?"
             )
@@ -65,21 +93,22 @@ def crear_prestamo(w, Formulario):
                                     QMessageBox.No) != QMessageBox.Yes:
                 return
             d.registrar(
-                lambda: w.datos.prestar_interes_unico(key, socio_id, fecha_iso, capital_centavos, nota_texto),
+                lambda: w.datos.prestar_interes_unico(
+                    key, socio_id, fecha_iso, capital_centavos, nota_texto, tasa=porcentaje),
                 'Préstamo guardado.', w,
             )
         except ValueError as error:
             QMessageBox.warning(d, 'No se registró', str(error))
 
     capital.textChanged.connect(mostrar_interes)
+    tasa.textChanged.connect(mostrar_interes)
     d.buttons.accepted.connect(guardar)
     d.exec()
 
 
 def corregir_interes(w, Formulario):
     prestamos = [p for p in w.datos.prestamos()
-                 if p['capital_pendiente'] + p['interes_pendiente'] > 0
-                 and (p['plan_mensual'] or p['interes'] != interes_total_prestamo(p['capital']))]
+                 if p['capital_pendiente'] + p['interes_pendiente'] > 0]
     if not prestamos:
         QMessageBox.information(w, 'Corregir interés', 'No hay préstamos pendientes por corregir.')
         return
@@ -89,13 +118,14 @@ def corregir_interes(w, Formulario):
     for p in prestamos:
         opciones.addItem(f"{p['nombre']} · {p['id'][:8]} · {p['fecha']}", p['id'])
     d.form.addRow('Préstamo:', opciones)
+    tasa = d.texto('Nueva tasa de interés único (%):', _texto_tasa(w.datos.tasa_prestamo()))
     propuesta = None
     guardar_boton = d.buttons.button(QDialogButtonBox.Save)
 
     def mostrar_propuesta():
         nonlocal propuesta
         try:
-            propuesta = w.datos.propuesta_interes_unico(opciones.currentData())
+            propuesta = w.datos.propuesta_interes_unico(opciones.currentData(), _leer_tasa(tasa.text()))
         except ValueError as error:
             propuesta = None
             d.info.setText(str(error))
@@ -106,7 +136,7 @@ def corregir_interes(w, Formulario):
             f"Capital original: {dinero(propuesta['capital_original'])}\n"
             f"Capital pendiente: {dinero(propuesta['capital_pendiente'])}\n"
             f"Interés pendiente actual: {dinero(propuesta['interes_pendiente_anterior'])}\n"
-            f"Nuevo interés total (3 %): {dinero(propuesta['interes_nuevo'])}\n"
+            f"Nuevo interés total ({_texto_tasa(propuesta['tasa'])} %): {dinero(propuesta['interes_nuevo'])}\n"
             f"Interés ya abonado: {dinero(propuesta['interes_pagado'])}\n"
             f"Interés pendiente después del cambio: {dinero(propuesta['interes_pendiente_nuevo'])}"
         )
@@ -125,6 +155,7 @@ def corregir_interes(w, Formulario):
             )
 
     opciones.currentIndexChanged.connect(mostrar_propuesta)
+    tasa.textChanged.connect(mostrar_propuesta)
     d.buttons.accepted.connect(guardar)
     mostrar_propuesta()
     d.exec()

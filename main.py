@@ -183,7 +183,7 @@ class Ventana(QMainWindow):
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(self.home);self.tabs.addTab(scroll,'Inicio')
         self.socios_tab,self.socios_table=self.tabla(['Código','Socio','Teléfono','Ahorro acumulado','Acciones','Capital pendiente','Estado de cuenta'],'Socios',[('+ Agregar socio',self.nuevo_socio),('✎ Editar nombre',self.editar_socio),('🗑 Eliminar socio',self.eliminar_socio)])
         _,self.aportes_table=self.tabla(['Fecha','Socio','Tipo','Importe','Nota'],'Movimientos',[('Registrar aporte',self.aporte),('Exportar CSV',self.exportar)])
-        _,self.prestamos_table=self.tabla(['Referencia','Socio','Fecha','Capital entregado','Interés acordado','Capital pendiente','Interés pendiente'],'Préstamos',[('Nuevo préstamo',self.prestamo),('Registrar pago',self.abono),('Ver detalle y pagos',self.ver_cuotas),('Corregir interés',self.corregir_interes)])
+        _,self.prestamos_table=self.tabla(['Referencia','Socio','Fecha','Capital entregado','Interés acordado','Capital pendiente','Interés pendiente'],'Préstamos',[('Nuevo préstamo',self.prestamo),('Registrar pago',self.abono),('Ver detalle y pagos',self.ver_cuotas),('Editar interés',self.corregir_interes),('Tasa de la cooperativa',self.editar_tasa_prestamos)])
         _,self.balance_table=self.tabla(['Concepto','Importe'],'Balance',[('Actualizar',self.refrescar),('Resumen anual',self.anual)])
         for table in (self.socios_table,self.aportes_table,self.prestamos_table,self.balance_table):
             table.verticalHeader().hide();table.verticalHeader().setDefaultSectionSize(42);table.setShowGrid(False)
@@ -215,6 +215,10 @@ class Ventana(QMainWindow):
     def corregir_interes(self):
         from prestamos_interfaz import corregir_interes
         corregir_interes(self, Formulario)
+
+    def editar_tasa_prestamos(self):
+        from prestamos_interfaz import editar_tasa_prestamos
+        editar_tasa_prestamos(self, Formulario)
 
     def ver_cuotas(self):
         from prestamos_interfaz import ver_cuotas
