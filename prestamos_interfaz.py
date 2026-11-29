@@ -1,4 +1,5 @@
 """Formularios del plan mensual y pagos con capital variable."""
+import re
 from uuid import uuid4
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QComboBox,QLineEdit,
@@ -16,11 +17,30 @@ def tabla(parent,title,headers,rows,note=''):
     parent.llenar(t,rows);b=QPushButton('Cerrar');b.clicked.connect(d.accept);layout.addWidget(b);d.exec()
 
 
+def _capital_e_interes(texto):
+    texto = texto.strip()
+    if re.fullmatch(r'[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?', texto):
+        texto = texto.replace(',', '')
+    capital = centavos(texto)
+    if capital <= 0:
+        raise ValueError('Escribe el capital del préstamo.')
+    # El interés se redondea al centavo más próximo, con mitades hacia arriba.
+    return capital, (capital * 3 + 50) // 100
+
+
 def crear_prestamo(w,Formulario):
     if not w.hay_socios():return
     d=Formulario('Préstamo: cuotas e interés mensual',w);d.resize(620,550)
     socio=d.socio(w.datos);fecha=d.fecha();capital=d.texto('Capital a entregar RD$:')
-    interes=d.texto('Interés mensual fijo (pesos RD$):','3000')
+    interes=QLabel('—');d.form.addRow('Interés mensual fijo (3 % del capital):',interes)
+    def mostrar_interes(texto):
+        try:
+            _, monto = _capital_e_interes(texto)
+        except ValueError:
+            interes.setText('—')
+        else:
+            interes.setText(dinero(monto))
+    capital.textChanged.connect(mostrar_interes)
     cuotas=QSpinBox();cuotas.setRange(1,1200);cuotas.setValue(12);d.form.addRow('Cuotas previstas (meses):',cuotas)
     primera=QDateEdit(fecha.date().addMonths(1));primera.setCalendarPopup(True);primera.setDisplayFormat('dd/MM/yyyy');d.form.addRow('Primera cuota de interés:',primera)
     fecha.dateChanged.connect(lambda value:primera.setDate(value.addMonths(1)))
@@ -29,8 +49,7 @@ def crear_prestamo(w,Formulario):
     preview=QPushButton('Ver cuotas y montos previstos');d.layout().insertWidget(d.layout().count()-1,preview)
     def schedule():
         try:
-            m=centavos(interes.text());c=centavos(capital.text());primera_iso=primera.date().toString('yyyy-MM-dd')
-            if c<=0:raise ValueError('Escribe el capital del préstamo.')
+            c,m=_capital_e_interes(capital.text());primera_iso=primera.date().toString('yyyy-MM-dd')
             rows=[(i+1,mes(primera_iso,i),dinero(m),dinero(c//cuotas.value()+(1 if i<c%cuotas.value() else 0)),dinero(m+c//cuotas.value()+(1 if i<c%cuotas.value() else 0))) for i in range(cuotas.value())]
             tabla(w,'Plan previsto del préstamo',['Cuota','Fecha','Interés fijo','Capital sugerido','Total orientativo'],rows,
                 'Capital: '+dinero(c)+'. Capital repartido entre los meses elegidos SOLO como orientación: el socio puede abonar más o menos. Primero paga el interés vencido. No se cobran intereses futuros al saldar.')
@@ -38,10 +57,10 @@ def crear_prestamo(w,Formulario):
     preview.clicked.connect(schedule)
     def save():
         try:
-            c=centavos(capital.text());m=centavos(interes.text());f=fecha.date().toString('yyyy-MM-dd');p=primera.date().toString('yyyy-MM-dd')
+            c,m=_capital_e_interes(capital.text());f=fecha.date().toString('yyyy-MM-dd');p=primera.date().toString('yyyy-MM-dd')
             w.datos.monto(c,True);w.datos.monto(m)
             if p<f:raise ValueError('La primera cuota no puede ser anterior al desembolso.')
-            text=f"Socio: {socio.currentText()}\nCapital: {dinero(c)}\nInterés mensual fijo: {dinero(m)} ({m//100} pesos)\nCuotas previstas: {cuotas.value()}\nPrimera cuota: {primera.date().toString('dd/MM/yyyy')}\n\nCapital variable, primero interés vencido. ¿Registrar el desembolso?"
+            text=f"Socio: {socio.currentText()}\nCapital: {dinero(c)}\nInterés mensual fijo (3 %): {dinero(m)}\nCuotas previstas: {cuotas.value()}\nPrimera cuota: {primera.date().toString('dd/MM/yyyy')}\n\nCapital variable, primero interés vencido. ¿Registrar el desembolso?"
             if QMessageBox.question(d,'Confirmar préstamo',text,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return
             def registrar():
                 w.datos.prestar_mensual(key,socio.currentData(),f,c,m,cuotas.value(),p,nota.text())
@@ -141,3 +160,4 @@ def mostrar_plan(w,prestamo_id):
         ['Cuota','Vencimiento','Interés mensual','Interés pagado','Capital sugerido','Total orientativo','Estado'],rows,
         'Capital prestado: '+dinero(capital)+' · Capital abonado: '+dinero(abonado)+' · Capital pendiente: '+dinero(prestamo['capital_pendiente'])+
         '\nEl capital sugerido divide el préstamo entre los meses elegidos, pero NO es obligatorio. El socio abona lo que pueda. Primero se cubre el interés vencido y luego el capital. Los pagos reales se consultan en «Ver pagos registrados».')
+
