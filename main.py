@@ -208,7 +208,32 @@ class Ventana(QMainWindow):
             for i,b in enumerate(self.nav_buttons):b.setChecked(i==index)
             self.page_title.setText(('Resumen del grupo','Socios','Movimientos','Préstamos y abonos','Balance del grupo')[index])
         self.tabs.currentChanged.connect(page_changed)
-        self.setCentralWidget(root);self.statusBar().setSizeGripEnabled(False);self.statusBar().addPermanentWidget(QLabel('Creado por: José José Bautista'))
+        self.setCentralWidget(root)
+        barra = self.statusBar()
+        barra.setSizeGripEnabled(False)
+
+        firma = QFrame()
+        firma.setObjectName('firmaCreador')
+        firma.setStyleSheet("""
+            QFrame#firmaCreador {
+                background: #132A3D;
+                border: 1px solid #29465B;
+                border-left: 3px solid #42D9CE;
+                border-radius: 6px;
+            }
+            QLabel#firmaCredito { color: #9FDAD7; font-size: 11px; padding: 0; }
+            QLabel#firmaNombre { color: #F1F7FD; font-size: 12px; font-weight: bold; padding: 0; }
+        """)
+        contenido_firma = QHBoxLayout(firma)
+        contenido_firma.setContentsMargins(10, 4, 10, 4)
+        contenido_firma.setSpacing(7)
+        credito = QLabel('Creado por')
+        credito.setObjectName('firmaCredito')
+        contenido_firma.addWidget(credito)
+        nombre = QLabel('José José Bautista')
+        nombre.setObjectName('firmaNombre')
+        contenido_firma.addWidget(nombre)
+        barra.addPermanentWidget(firma)
         self.refrescar()
         from PySide6.QtCore import QTimer
         from actualizaciones_ahorros import verificar_notificacion_inicio
