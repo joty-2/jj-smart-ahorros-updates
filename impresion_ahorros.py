@@ -1,8 +1,11 @@
-import os, re, subprocess, sys, threading
+import os
+import re
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from PySide6.QtCore import QMimeData, QRectF, Qt, QTimer, QUrl, QUrlQuery
+from PySide6.QtCore import QMimeData, QRectF, Qt, QUrl, QUrlQuery
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QMessageBox, QPushButton, QTextBrowser, QVBoxLayout
@@ -26,7 +29,7 @@ def _tel_wa(tel):
 def _crear_pdf_nativo(nombre_base, titulo_doc, lineas, ruta=None):
     if ruta is None:
         CARPETA_PDF.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         ruta = CARPETA_PDF / f"{nombre_base}_{ts}.pdf"
     writer = QPdfWriter(str(ruta))
     writer.setPageSize(QPageSize(QPageSize.A4))
@@ -62,20 +65,9 @@ def _crear_pdf_nativo(nombre_base, titulo_doc, lineas, ruta=None):
     return ruta
 
 def _copiar_pdf_al_portapapeles(ruta):
-    if sys.platform=="darwin": subprocess.run(["/usr/bin/osascript", "-e", f'set the clipboard to (POSIX file "{ruta}")'])
-
-def _pegar_auto():
-    import ctypes, time
-    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
-    cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
-    cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
-    cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
-    for kc, fl, dn in [(55, 0x100000, True), (9, 0x100000, True), (9, 0x100000, False), (55, 0, False)]:
-        ev = cg.CGEventCreateKeyboardEvent(None, kc, dn)
-        cg.CGEventSetFlags(ev, fl)
-        cg.CGEventPost(0, ev)
-        time.sleep(0.04)
+    archivo = QMimeData()
+    archivo.setUrls([QUrl.fromLocalFile(str(ruta.resolve()))])
+    QApplication.clipboard().setMimeData(archivo)
 
 def _abrir_pdf_en_ahorros(parent, ruta):
     from PySide6.QtPdf import QPdfDocument
@@ -140,12 +132,13 @@ def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf
             QMessageBox.warning(dlg, 'No se pudo preparar el PDF', str(error))
             return
 
-        QApplication.clipboard().setText(str(ruta))
+        atajo = '⌘V' if sys.platform == 'darwin' else 'Ctrl+V'
         mensaje = (
             f'Socio: +{tel}\nPDF: {ruta.name}\n\n'
-            'En el chat, pulsa Adjuntar → Documento y selecciona ese PDF. '
-            'La ruta quedó copiada para pegarla en el selector de archivos. '
-            'Revisa el documento y pulsa Enviar.'
+            f'En WhatsApp de escritorio, puedes intentar pegar el archivo con {atajo}. '
+            'También puedes usar Adjuntar → Documento y elegir este PDF:\n'
+            f'{ruta.resolve()}\n\n'
+            'Pulsa Enviar cuando veas el PDF adjunto.'
         )
         if QMessageBox.question(dlg, 'Compartir PDF por WhatsApp', mensaje + '\n\n¿Abrir el chat?',
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
@@ -157,10 +150,18 @@ def _mostrar_vista_previa(parent, titulo, nombre_archivo, titulo_doc, lineas_pdf
         consulta = QUrlQuery()
         consulta.addQueryItem('phone', tel)
         url.setQuery(consulta)
-        if not QDesktopServices.openUrl(url) and not QDesktopServices.openUrl(QUrl(f'https://wa.me/{tel}')):
+        if QDesktopServices.openUrl(url):
+            _copiar_pdf_al_portapapeles(ruta)
+        elif not QDesktopServices.openUrl(QUrl(f'https://wa.me/{tel}')):
             QMessageBox.warning(dlg, 'No se pudo abrir WhatsApp', f'Abre el chat de +{tel} y adjunta {ruta.name}.')
 
     def _abrir_dir():
+        if sys.platform == 'darwin' and pdf_guardado and pdf_guardado.is_file():
+            try:
+                subprocess.run(['/usr/bin/open', '-R', str(pdf_guardado.resolve())], check=True)
+                return
+            except (OSError, subprocess.CalledProcessError):
+                pass
         carpeta = pdf_guardado.parent if pdf_guardado else CARPETA_PDF
         carpeta.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(carpeta)))
